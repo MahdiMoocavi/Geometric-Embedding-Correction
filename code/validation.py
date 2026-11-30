@@ -67,7 +67,7 @@ def audit_dataset(input_path: Path) -> dict[str, Any]:
         "parquet_item_columns_numeric": numeric,
         "nonnumeric_parquet_item_columns": nonnumeric,
         "parquet_schema": field_types,
-        "ready_for_correlation_preparation": not missing and not duplicates and not nonnumeric,
+        "schema_preflight_passed": not missing and not duplicates and not nonnumeric,
         "not_checked": [
             "Whether i1 through i300 map to the canonical item texts in the intended order.",
             "Whether values are raw item responses or have already been reverse-scored.",
@@ -111,7 +111,7 @@ def main() -> None:
         print(f"Duplicate columns: {report['duplicate_columns']}")
     if report["nonnumeric_parquet_item_columns"]:
         print(f"Non-numeric Parquet item columns: {report['nonnumeric_parquet_item_columns']}")
-    if not report["ready_for_correlation_preparation"]:
+    if not report["schema_preflight_passed"]:
         raise SystemExit(2)
     print("Schema preflight passed. This does not verify item mapping or response coding.")
 
