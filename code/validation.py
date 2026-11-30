@@ -14,11 +14,13 @@ to minus-keyed items as a sensitivity analysis.
 Only aggregate matrices, audit counts, and evaluation summaries are written.
 No respondent-level rows or identifiers are written.
 
-The out-of-sample result is a five-fold held-out-item-pair evaluation. The
-optional affine calibration is a supervised prediction baseline fitted on
-training pairs; it is not an embedding transformation. Pairs share items, so
-this evaluates unseen pairs, not generalization to entirely unseen items or
-facets.
+The out-of-sample result is an item-disjoint cross-validation of the optional
+affine pair calibration: each held-out fold contains pairs whose two items
+were excluded from coefficient fitting, while pairs crossing folds are
+omitted. The correction methods themselves are computed using all item
+embeddings, so this does not evaluate a transform fitted on a separate item
+pool or generalization to entirely unseen facets. The calibration is a
+supervised prediction baseline, not an embedding transformation.
 """
 from __future__ import annotations
 
@@ -669,13 +671,16 @@ def _cross_validated_calibration(
     seed: int,
     sign_thresholds: list[float],
 ) -> list[dict[str, Any]]:
-    n_pairs = len(upper_i)
-    if folds < 2 or folds > n_pairs:
-        raise ValueError("Cross-validation folds must be between 2 and the number of item pairs.")
+    n_items = int(upper_j.max()) + 1
+    if folds < 2 or folds > n_items // 2:
+        raise ValueError(
+            "Item-disjoint cross-validation folds must be between 2 and half "
+            "the number of items."
+        )
     rng = np.random.default_rng(seed)
-    assignment = np.empty(n_pairs, dtype=int)
-    permutation = rng.permutation(n_pairs)
-    assignment[permutation] = np.arange(n_pairs) % folds
+    assignment = np.empty(n_items, dtype=int)
+    permutation = rng.permutation(n_items)
+    assignment[permutation] = np.arange(n_items) % folds
     rows: list[dict[str, Any]] = []
 
     for target_name, target_matrix in targets.items():
@@ -684,26 +689,40 @@ def _cross_validated_calibration(
             similarity = _matrix_pair_values(matrix, upper_i, upper_j)
             info = _method_info(condition_name)
             for fold in range(folds):
-                test = assignment == fold
-                train = ~test
+                held_out_items = assignment == fold
+                training_items = ~held_out_items
+                test = held_out_items[upper_i] & held_out_items[upper_j]
+                train_candidates = training_items[upper_i] & training_items[upper_j]
+                fit = train_candidates & np.isfinite(empirical) & np.isfinite(similarity)
+                if fit.sum() < 2 or not test.any():
+                    raise ValueError(
+                        f"Fold {fold + 1} has too few finite training pairs or "
+                        "no held-out item pairs."
+                    )
                 design = np.column_stack(
-                    (np.ones(int(train.sum())), similarity[train])
+                    (np.ones(int(fit.sum())), similarity[fit])
                 )
                 coefficients, *_ = np.linalg.lstsq(
-                    design, empirical[train], rcond=None
+                    design, empirical[fit], rcond=None
                 )
-                calibrated = coefficients[0] + coefficients[1] * similarity[test]
+                calibrated = (
+                    coefficients[0] + coefficients[1] * similarity[test]
+                )
+                cross_fold_pairs = ~(train_candidates | test)
 
                 row: dict[str, Any] = {
                     "model": model_name,
                     "condition": condition_name,
                     "target": target_name,
                     "fold": fold + 1,
-                    "training_pairs": int(train.sum()),
+                    "training_items": int(training_items.sum()),
+                    "held_out_items": int(held_out_items.sum()),
+                    "training_pairs": int(fit.sum()),
                     "held_out_pairs": int(test.sum()),
+                    "cross_fold_pairs_omitted": int(cross_fold_pairs.sum()),
                     "calibration_intercept": float(coefficients[0]),
                     "calibration_slope": float(coefficients[1]),
-                    "calibration_type": "affine_pairwise_prediction_baseline_not_embedding_transform",
+                    "calibration_type": "affine_item_disjoint_pair_prediction_baseline_not_embedding_transform",
                     **info,
                 }
                 for key, value in _pair_metrics(
@@ -1016,11 +1035,14 @@ def run_validation(
                 "than the threshold; coverage is reported"
             ),
             "out_of_sample_design": (
-                f"{folds}-fold pair-level split with seed {seed}; each fold fits an "
-                "affine mapping from one method's similarity to the empirical "
-                "correlation on training pairs, then evaluates both direct and "
-                "calibrated predictions on held-out pairs. This is not an embedding "
-                "transformation, and pairs share items."
+                f"{folds}-fold item-disjoint split with seed {seed}; each held-out fold "
+                "contains pairs whose two items are excluded from coefficient "
+                "fitting. Training uses pairs whose two items are among the "
+                "remaining items, and cross-fold pairs are omitted. Geometric "
+                "corrections use all item embeddings, so this evaluates held-out-item "
+                "pair calibration, not a transformation fitted on a separate item "
+                "pool. The affine mapping is a supervised prediction baseline, "
+                "not an embedding transformation."
             ),
             "ordinal_sensitivity": "Raw and keyed Spearman correlation targets are included.",
         },
