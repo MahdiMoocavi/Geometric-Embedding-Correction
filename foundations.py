@@ -575,22 +575,22 @@ def group_center(vectors: np.ndarray, items: list[str], group_of: dict[str, str]
     A MECHANICAL EFFECT THIS FUNCTION INTRODUCES, AND WHY IT MATTERS
     --------------------------------------------------------------------
     Centering within a group of size k forces that group's residuals to
-    sum to exactly zero -- pure arithmetic. For iid vectors, this
-    constraint alone induces an expected pairwise cosine similarity of
-    -1/(k-1) between ANY two members of the group, independent of content.
-    For facets (k=10 items each), that floor is -1/9 = -0.111 -- verified
-    directly in this project via a random-noise stress test that reproduced
-    -0.111 almost exactly with zero real signal present. See
-    mechanical_centering_floor() below.
+    sum to exactly zero -- pure arithmetic. For independent, equal-variance
+    coordinates, this gives an expected pairwise correlation reference of
+    -1/(k-1). Cosines between the residual vectors are normalized dot
+    products, so their average is only expected to approach this reference
+    under additional conditions such as high dimension and similar residual
+    norms. For facets (k=10), the correlation reference is -1/9 = -0.111.
+    A random-noise stress test can illustrate this effect, but the value is
+    not an exact universal cosine floor. See mechanical_centering_floor().
 
     This means facet-level sign-accuracy numbers are NOT purely semantic:
-    part of any pair's negativity comes from group size alone. The
-    evaluation in content_aware_corrections.py controls for this directly
-    by comparing reverse-keyed pairs against a same-facet, SAME-keyed
-    control set that experiences the identical mechanical pull but should
-    genuinely stay positive -- the GAP between the two, not the raw
-    negative number alone, is the artifact-controlled evidence for real
-    signal. Report both, not just the raw sign-accuracy figure.
+    group centering changes all within-facet residuals, regardless of keying.
+    The evaluation in content_aware_corrections.py compares reverse-keyed
+    pairs with same-facet, same-keyed controls. The transformation is the
+    same, but the two pair sets need not have identical similarity shifts;
+    inspect per-facet contrasts and sign rates rather than treating one
+    pooled gap as a complete artifact adjustment.
 
     `vectors` is whatever representation is being centered -- delta for the
     "blanket" conditions in this project, or g^DT / g^FR for the "nested"
@@ -615,22 +615,19 @@ def group_center(vectors: np.ndarray, items: list[str], group_of: dict[str, str]
 
 def mechanical_centering_floor(group_size: int) -> float:
     """
-    The expected pairwise cosine similarity that group-centering induces
-    between ANY two members of a group of this size, from the sum-to-zero
-    constraint alone -- zero real signal required. Derivation: for iid
-    x_1..x_k with mean x_bar, Cov(x_i - x_bar, x_j - x_bar) = -sigma^2/k for
-    i != j, giving correlation -1/(k-1) after normalizing by
-    Var(x_i - x_bar) = sigma^2 (1 - 1/k). Verified empirically in this
-    project via a random-noise stress test (see project history) that
-    reproduced this exact prediction on facet-sized groups (k=10) to three
-    decimal places.
+    Return the theoretical pairwise correlation reference -1/(k-1) for
+    independent, equal-variance coordinates after centering a group of size
+    k. This follows from Cov(x_i - x_bar, x_j - x_bar) = -sigma^2/k and
+    Var(x_i - x_bar) = sigma^2(1 - 1/k) for i != j.
 
-    Use this as a reference point when reading any result produced by
-    group_center(), never as a thing to report on its own -- it's the floor
-    a result needs to be understood RELATIVE TO, not a result itself.
+    This correlation reference is not an exact expected cosine for arbitrary
+    finite-dimensional embedding vectors: cosine normalizes each residual
+    vector by its own norm. It may be a useful approximation when residual
+    norms are similar and dimension is high. Use it as context, not as a
+    universal floor or standalone result.
     """
     if group_size <= 1:
-        raise ValueError("group_size must be >= 2 for a pairwise correlation to be defined")
+        raise ValueError("group_size must be >= 2 for a pairwise correlation reference.")
     return -1.0 / (group_size - 1)
 
 
