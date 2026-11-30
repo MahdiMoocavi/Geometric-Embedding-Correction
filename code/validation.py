@@ -839,7 +839,7 @@ def run_validation(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     metadata_path = PROJECT_ROOT / "data" / "metadata" / "item_metadata.csv"
-    metadata = load_item_metadata(str(metadata_path))
+    metadata = load_item_metadata(str(metadata_path)).reset_index()
     items = metadata["item"].astype(str).tolist()
     if len(items) != 300 or len(set(items)) != 300:
         raise ValueError("Item metadata must contain 300 unique item texts.")
