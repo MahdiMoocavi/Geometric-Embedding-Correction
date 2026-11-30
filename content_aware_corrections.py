@@ -211,13 +211,33 @@ def compute_content_aware_similarities(
     return similarities
 
 
+def _validate_pair_definitions(
+    pairs: list[tuple[str, str]],
+    facet_of: dict[str, str],
+    keyed_of: dict[str, str],
+    expected_keying: str,
+    label: str,
+) -> None:
+    """Check that evaluation pairs match their declared facet/keying role."""
+    for a, b in pairs:
+        facet_a, facet_b = facet_of.get(a), facet_of.get(b)
+        key_a, key_b = keyed_of.get(a), keyed_of.get(b)
+        if facet_a is None or facet_b is None or facet_a != facet_b:
+            raise ValueError(f"{label} contains a pair outside one shared facet: {(a, b)}")
+        if key_a not in {"plus", "minus"} or key_b not in {"plus", "minus"}:
+            raise ValueError(f"{label} contains an item without a valid keying label: {(a, b)}")
+        keys_match = key_a == key_b
+        if (expected_keying == "opposite" and keys_match) or (
+            expected_keying == "same" and not keys_match
+        ):
+            raise ValueError(f"{label} contains a pair with the wrong keying relation: {(a, b)}")
+
+
 def _pair_metrics_by_facet(
     similarity: np.ndarray,
     items: list[str],
     pairs: list[tuple[str, str]],
     facet_of: dict[str, str],
-    keyed_of: dict[str, str],
-    expected_keying: str,
     expected_sign: int,
     label: str,
 ) -> dict[str, dict[str, float | int]]:
@@ -230,14 +250,6 @@ def _pair_metrics_by_facet(
         facet_a, facet_b = facet_of.get(a), facet_of.get(b)
         if facet_a is None or facet_a != facet_b:
             raise ValueError(f"{label} must contain within-facet pairs: {(a, b)}")
-        key_a, key_b = keyed_of.get(a), keyed_of.get(b)
-        keys_match = key_a == key_b
-        if key_a not in {"plus", "minus"} or key_b not in {"plus", "minus"}:
-            raise ValueError(f"{label} contains an item without a valid keying label: {(a, b)}")
-        if (expected_keying == "opposite" and keys_match) or (
-            expected_keying == "same" and not keys_match
-        ):
-            raise ValueError(f"{label} contains a pair with the wrong keying relation: {(a, b)}")
         values_by_facet.setdefault(facet_a, []).append(
             float(similarity[index[a], index[b]])
         )
@@ -258,7 +270,6 @@ def _build_artifact_control_summaries(
     reverse_pairs: list[tuple[str, str]],
     control_pairs: list[tuple[str, str]],
     facet_of: dict[str, str],
-    keyed_of: dict[str, str],
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     Keep the pair-weighted aggregate and add equal-weight, within-facet
@@ -268,12 +279,10 @@ def _build_artifact_control_summaries(
     facet_rows = []
     for condition, similarity in similarities.items():
         reverse = _pair_metrics_by_facet(
-            similarity, items, reverse_pairs, facet_of, keyed_of,
-            "opposite", -1, "reverse_keyed_pairs.csv",
+            similarity, items, reverse_pairs, facet_of, -1, "reverse_keyed_pairs.csv",
         )
         control = _pair_metrics_by_facet(
-            similarity, items, control_pairs, facet_of, keyed_of,
-            "same", 1, "same_keyed_control_pairs.csv",
+            similarity, items, control_pairs, facet_of, 1, "same_keyed_control_pairs.csv",
         )
         facets = sorted(set(reverse) & set(control))
         if not facets or set(reverse) != set(control):
@@ -365,6 +374,7 @@ def run(
     if os.path.exists(pairs_path):
         pairs = load_reverse_keyed_pairs(pairs_path)
         validate_pair_items(pairs, items, "reverse_keyed_pairs.csv")
+        _validate_pair_definitions(pairs, facet_of, keyed_of, "opposite", "reverse_keyed_pairs.csv")
         print(f"\nLoaded {len(pairs)} reverse-keyed pairs from {pairs_path}")
     else:
         print(f"\nNo pairs file at {pairs_path} -- skipping sign-accuracy.")
@@ -423,11 +433,14 @@ def run(
     if pairs and os.path.exists(control_path):
         control_pairs = load_same_keyed_control_pairs(control_path)
         validate_pair_items(control_pairs, items, "same_keyed_control_pairs.csv")
+        _validate_pair_definitions(
+            control_pairs, facet_of, keyed_of, "same", "same_keyed_control_pairs.csv"
+        )
         print("\n=== Artifact control: pair-weighted and facet-balanced summaries ===")
         print(f"(group-centering reference for k=10: {mechanical_centering_floor(10):+.4f}; "
               "reference only, not a universal expected cosine)")
         control_summary, control_by_facet = _build_artifact_control_summaries(
-            similarities, items, pairs, control_pairs, facet_of, keyed_of
+            similarities, items, pairs, control_pairs, facet_of
         )
         print(control_summary.round(4).to_string())
         summary_path = os.path.join(base_dir, "comparison_summary_artifact_control.csv")
