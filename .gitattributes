@@ -1,2 +1,0 @@
-# Track Parquet datasets with Git LFS for future additions or replacements.
-data/raw/*.parquet filter=lfs diff=lfs merge=lfs -text

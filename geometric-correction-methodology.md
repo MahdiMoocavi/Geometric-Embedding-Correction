@@ -6,7 +6,7 @@ This project tests whether geometric transformations of sentence embeddings impr
 
 ## 2. Item pool and representation
 
-The implementation contains 300 IPIP-NEO-300 item stems in the canonical order stored in `ITEM_STEMS` in `code/foundations.py`. The default encoder is Sentence Transformers' `all-mpnet-base-v2`, which returns a 768-dimensional vector for each item.
+The implementation contains 300 IPIP-NEO-300 item stems in the canonical order stored in `data/metadata/item_metadata.csv`. The default encoder is Sentence Transformers' `all-mpnet-base-v2`, which returns a 768-dimensional vector for each item.
 
 Let the embedding for item $i$ be $x_i \in \mathbb{R}^{768}$. The raw item-to-item similarity is cosine similarity:
 
@@ -111,7 +111,7 @@ For independent, equal-variance coordinates, centering a group of size $k$ gives
 
 ## 6. Optional response-based validation
 
-The optional empirical mode accepts a CSV or Parquet dataset containing item response columns `i1` through `i300` in exactly the canonical order used by `ITEM_STEMS`. It:
+The optional empirical mode accepts a CSV or Parquet dataset containing item response columns `i1` through `i300` in exactly the canonical row order in `data/metadata/item_metadata.csv`. It:
 
 1. Retains respondents with at least 50% non-missing item responses.
 2. Computes pairwise Pearson correlations between the 300 item-response columns.
