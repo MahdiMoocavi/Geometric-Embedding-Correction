@@ -27,7 +27,7 @@ The repository's current code documentation reports the following results on a s
 
 These are the results recorded in the project's source-code documentation; they have not been independently re-run as part of this repository review. The strongest reported sign-recovery result is the nested full-rescale condition. It should not be described as universally best on every metric: for example, domain-centering has a higher reported correlation with the raw similarity structure (0.70), but lower sign-accuracy (42.8%).
 
-**Critical qualification:** this is still an embedding-only evaluation against a theoretical expectation. It does not establish that corrected similarities match real item-response correlations. Validation against response-derived correlations remains a separate, unfinished stage.
+**Critical qualification:** the results in this table remain the earlier embedding-only comparison against a theoretical expectation. They have not been replaced by response-based results. Run the empirical validation workflow below before making claims about how well the methods recover observed item-response relationships.
 
 ## Why there are two method families
 
@@ -144,6 +144,5 @@ If an explicitly documented primary-language field exists, select it with `--lan
 - [x] Empirical item-pair metrics and structural recovery against response-derived correlations
 - [x] Country/language inclusion audit and correction-parameter sensitivity runner
 - [ ] Run the analysis across multiple embedding models
-- [ ] Independent validation on additional item pools
 - [ ] Independent validation on additional item pools
 - [ ] Full research report
