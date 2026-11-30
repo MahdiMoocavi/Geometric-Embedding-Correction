@@ -38,7 +38,6 @@ from foundations import (
     group_center,
     load_embeddings,
     load_item_metadata,
-    mean_center,
     splice_by_scope,
     zca_whiten,
 )
@@ -719,10 +718,6 @@ def _cross_validated_calibration(
     return rows
 
 
-def _safe_name(value: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("_") or "model"
-
-
 def _parse_embedding_specs(specs: list[str] | None) -> list[tuple[str, Path]]:
     if not specs:
         return [("all-mpnet-base-v2", PROJECT_ROOT / "data" / "derived" / "embeddings.csv")]
@@ -778,7 +773,7 @@ def _correlation_targets(
     details = {
         "included_respondents": int(len(selected)),
         "item_count": int(selected.shape[1]),
-        "minus_keyed_item_count": int(len(minus_items)),
+        "minus_keyed_item_count": int(len(minus_columns)),
         "keyed_sensitivity_transform": "minus-keyed item response = 6 - raw response",
         "primary_empirical_target": "Pearson correlations of raw 1-to-5 item responses",
         "ordinal_sensitivity": "Spearman correlations of raw and keyed item responses",
