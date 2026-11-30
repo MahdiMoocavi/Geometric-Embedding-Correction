@@ -1,0 +1,48 @@
+name: Run IPIP empirical validation
+
+on:
+  push:
+    branches:
+      - codex/empirical-validation
+    paths:
+      - ".github/workflows/empirical-validation.yml"
+      - "code/**"
+      - "data/metadata/**"
+      - "data/raw/IPIP300-SCORES.parquet"
+      - "requirements.txt"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the validation branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install project dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
+
+      - name: Generate item embeddings
+        run: python code/foundations.py --mode embeddings --skip-plot
+
+      - name: Run empirical validation
+        run: python code/validation.py
+
+      - name: Save aggregate validation outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipip-empirical-validation
+          path: data/derived/validation/
+          if-no-files-found: error
+          retention-days: 14
