@@ -393,8 +393,6 @@ def _sample_filter(
         },
         "language_missing_rows_used_country_fallback": int(
             counts.get("country_english_primary_proxy", 0)
-            if language_col is not None
-            else 0
         ),
     }
     return included, reasons, country_audit, language_audit, summary
