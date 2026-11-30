@@ -33,11 +33,11 @@ These are the results recorded in the project's source-code documentation; they 
 
 This first run compares the embedding similarities with the observed item-response relationships in the repository's prepared IPIP-NEO-300 dataset. The values below are descriptive results for one response sample and one embedding model.
 
-**Sample and target.** The Parquet file contains 145,388 complete rows with integer responses from 1 to 5; no rows failed the script's item-response quality checks. The file has no respondent primary-language field, so the six-country rule was used for every inclusion decision: 125,463 respondents were included (86.3%) and 19,925 were excluded. The primary target is the Pearson correlation matrix of the un-reversed item responses. The separate keyed sensitivity matrices apply the standard (6 - response) recode to the 148 minus-keyed items; the appended domain and facet scores are not used.
+**Sample and target.** The Parquet input is an upstream-prepared complete-case file, not the original survey download. It contains 145,388 rows, all with integer item responses from 1 to 5; the validation script found no additional item-response quality exclusions. The file has no respondent primary-language field, so the six-country rule was used for every inclusion decision: 125,463 respondents were included (86.3%) and 19,925 were excluded. The primary target is the Pearson correlation matrix of the un-reversed item responses. The separate keyed sensitivity matrices apply the standard (6 - response) recode to the 148 minus-keyed items; the appended domain and facet scores are not used.
 
 The run used `all-mpnet-base-v2` (768 dimensions) on all 300 items and evaluated 44,850 unique item pairs. The generated embeddings have unit-length norms, so raw dot product and cosine results are effectively identical.
 
-| Condition | Uses domain/facet labels? | Pair Pearson r | Pair Spearman ρ | MAE | Sign accuracy, |r| > 0.10 | Balanced sign accuracy |
+| Condition | Uses domain/facet labels? | Pair Pearson r | Pair Spearman ρ | MAE | Sign accuracy at empirical |r| > 0.10 | Balanced sign accuracy |
 |---|---:|---:|---:|---:|---:|---:|
 | Raw cosine / dot product | No | 0.1686 | 0.1127 | 0.2265 | 62.8% | 50.0% |
 | Mean-centered | No | **0.2233** | **0.1631** | 0.1448 | 56.5% | **56.4%** |
@@ -48,13 +48,13 @@ The run used `all-mpnet-base-v2` (768 dimensions) on all 300 items and evaluated
 | Nested drop-top | Yes | -0.0355 | -0.0460 | 0.1595 | 45.6% | 47.2% |
 | Nested full-rescale | Yes | -0.0747 | -0.0704 | 0.1388 | 44.7% | 47.6% |
 
-Pair correlations measure how each method's similarity values track the empirical correlations across all unique pairs. Sign accuracy compares the signs of the method similarities and empirical correlations only for pairs with (|r| > 0.10); this includes 48.4% of pairs. Balanced sign accuracy averages recall for positive and negative empirical correlations, so it reveals the raw baseline's class imbalance: raw cosine's 62.8% unbalanced accuracy is near chance when the two signs are balanced, while mean-centering improves the balanced score to 56.4%.
+Pair correlations measure how each method's similarity values track the empirical correlations across all unique pairs. Sign accuracy compares the signs of the method similarities and empirical correlations only for pairs with absolute empirical correlation greater than 0.10; this includes 48.4% of pairs. Balanced sign accuracy averages recall for positive and negative empirical correlations, so it reveals the raw baseline's class imbalance: raw cosine's 62.8% unbalanced accuracy is near chance when the two signs are balanced, while mean-centering improves the balanced score to 56.4%.
 
 Mean-centering gives the strongest overall pair ranking and association with the raw Pearson target, while ZCA has the lowest magnitude error. No method leads on every metric. The content-aware and nested methods perform poorly across all pairs for this target; those methods also use the known domain or facet labels and should be interpreted as metadata-informed conditions.
 
 In the item-disjoint five-fold calibration, each test fold held out 60 items and fitted calibration coefficients on pairs among the other 240 items; pairs crossing folds were omitted. Mean direct Spearman correlation across held-out folds was 0.104 for raw cosine and 0.159 for mean-centering (0.124 for drop-top and 0.133 for ZCA). This is an item-held-out pair prediction check, not validation of a transform learned on a separate item pool: the geometric corrections were computed using all 300 embeddings.
 
-On the keyed Pearson sensitivity target, facet blanket had the highest all-pair Spearman correlation among the listed conditions ((ρ = 0.170)); it uses facet labels by construction. Treat this as a metadata-informed sensitivity result, not independent evidence that text-only geometry recovered facet structure.
+On the keyed Pearson sensitivity target, facet blanket had the highest all-pair Spearman correlation among the listed conditions (ρ = 0.170); it uses facet labels by construction. Treat this as a metadata-informed sensitivity result, not independent evidence that text-only geometry recovered facet structure.
 
 These are descriptive point estimates. Item pairs share items, no confidence intervals or inferential tests are reported, and the run covers one inventory and one embedding model. The results do not establish statistical significance or generalization to other instruments.
 
