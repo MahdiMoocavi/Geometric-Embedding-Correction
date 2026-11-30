@@ -65,7 +65,7 @@ PRIMARY_LANGUAGE_FIELD_NAMES = {
 }
 ENGLISH_LANGUAGE_VALUES = {
     "english",
-    "english language",
+    "english-language",
     "en",
     "eng",
     "en-us",
@@ -80,6 +80,12 @@ ENGLISH_LANGUAGE_VALUES = {
     "english-au",
     "english-nz",
     "english-ie",
+    "english-united-states",
+    "english-united-kingdom",
+    "english-canada",
+    "english-australia",
+    "english-new-zealand",
+    "english-ireland",
 }
 
 # The current dataset has no primary-language field. This narrow fallback
@@ -181,7 +187,7 @@ def _read_input(
     path: Path,
     country_column: str,
     language_column: str | None,
-) -> tuple[pd.DataFrame, str | None, str | None, bool]:
+) -> tuple[pd.DataFrame, str | None, str | None, bool, str | None]:
     if not path.is_file():
         raise FileNotFoundError(f"Input dataset not found: {path}")
 
@@ -228,7 +234,7 @@ def _read_input(
                 "and the dataset has no country field for the requested fallback."
             )
 
-    return frame, country_col, language_col, generic_language_present
+    return frame, country_col, language_col, generic_language_present, language_source
 
 
 def _response_quality(frame: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray, dict[str, int]]:
@@ -374,9 +380,7 @@ def _sample_filter(
         "language_detection": (
             "no_explicit_primary_language_field"
             if language_col is None
-            else "explicit_cli_selection"
-            if language_col is not None
-            else None
+            else "explicit_or_detected_primary_language_field"
         ),
         "country_column_used": country_col,
         "valid_response_rows_before_language_country_filter": int(n),
@@ -756,13 +760,14 @@ def _correlation_targets(
         )
 
     keyed = selected.copy()
-    minus_items = metadata.loc[metadata["keyed"].astype(str).str.casefold() == "minus", "item"].tolist()
-    if not minus_items:
-        raise ValueError("Item metadata contains no minus-keyed items.")
-    missing_from_items = [item for item in minus_items if item not in keyed.columns]
-    if missing_from_items:
-        raise ValueError(f"Minus-keyed items are missing from response columns: {missing_from_items[:5]}")
-    keyed.loc[:, minus_items] = REVERSE_SCORE - keyed.loc[:, minus_items]
+    minus_mask = metadata["keyed"].astype(str).str.casefold().to_numpy() == "minus"
+    minus_columns = [ITEM_COLUMNS[i] for i, is_minus in enumerate(minus_mask) if is_minus]
+    if len(minus_columns) != 148:
+        raise ValueError(
+            f"Expected 148 minus-keyed items from the verified IPIP-NEO-300 key; "
+            f"found {len(minus_columns)}."
+        )
+    keyed.loc[:, minus_columns] = REVERSE_SCORE - keyed.loc[:, minus_columns]
 
     targets = {
         "raw_pearson": selected.corr(method="pearson").to_numpy(dtype=float),
@@ -841,7 +846,7 @@ def run_validation(
     if not set(metadata["keyed"].astype(str).str.casefold()).issubset({"plus", "minus"}):
         raise ValueError("Every item must be labelled plus or minus keyed.")
 
-    frame, country_col, language_col_used, generic_language_present = _read_input(
+    frame, country_col, language_col_used, generic_language_present, language_source = _read_input(
         input_path, country_column, language_column
     )
     numeric, response_valid, response_audit = _response_quality(frame)
@@ -980,11 +985,7 @@ def run_validation(
     })
     filter_audit.update({
         "language_column_used": language_col_used,
-        "language_detection": (
-            "no_explicit_primary_language_field"
-            if language_col_used is None
-            else "explicit_or_detected_primary_language_field"
-        ),
+        "language_detection": language_source or "no_explicit_primary_language_field",
         "generic_language_field_present_but_not_assumed_primary": bool(
             generic_language_present and language_col_used is None
         ),
