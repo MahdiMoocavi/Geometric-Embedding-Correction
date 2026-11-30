@@ -63,12 +63,15 @@ from __future__ import annotations
 
 import argparse
 import os
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from foundations import (
     load_embeddings,
+    load_item_pool,
+    validate_pair_items,
     load_reverse_keyed_pairs,
     load_empirical_correlation_matrix,
     build_empirical_sign_lookup,
@@ -130,8 +133,12 @@ def run(
     empirical_path: str | None = None,
     plot: bool = False,
 ) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
-    base_dir = base_dir or os.path.dirname(os.path.abspath(__file__))
-    pairs_path = pairs_path or os.path.join(base_dir, "reverse_keyed_pairs.csv")
+    project_root = Path(base_dir).resolve() if base_dir is not None else Path(__file__).resolve().parent.parent
+    metadata_dir = project_root / "data" / "metadata"
+    derived_dir = project_root / "data" / "derived"
+    derived_dir.mkdir(parents=True, exist_ok=True)
+    base_dir = str(derived_dir)
+    pairs_path = pairs_path or str(metadata_dir / "reverse_keyed_pairs.csv")
     empirical_path = empirical_path or os.path.join(base_dir, "empirical_correlation_matrix.csv")
 
     if drop_top_m != PREREGISTERED_DROP_TOP_M or zca_alpha != PREREGISTERED_ZCA_ALPHA:
@@ -139,7 +146,10 @@ def run(
               f"(pre-registered: {PREREGISTERED_DROP_TOP_M}, {PREREGISTERED_ZCA_ALPHA}). "
               f"Treat this run as an exploratory sensitivity check, NOT the headline result. ***\n")
 
-    items, embeddings = load_embeddings(os.path.join(base_dir, "embeddings.csv"))
+    expected_items = load_item_pool(str(metadata_dir / "item_metadata.csv"))
+    items, embeddings = load_embeddings(
+        os.path.join(base_dir, "embeddings.csv"), expected_items=expected_items
+    )
     print(f"Loaded {len(items)} items x {embeddings.shape[1]} dims\n")
 
     similarities = compute_content_blind_similarities(
@@ -152,6 +162,7 @@ def run(
     pairs = []
     if os.path.exists(pairs_path):
         pairs = load_reverse_keyed_pairs(pairs_path)
+        validate_pair_items(pairs, items, "data/metadata/reverse_keyed_pairs.csv")
         print(f"\nLoaded {len(pairs)} reverse-keyed pairs from {pairs_path}")
     else:
         print(f"\nNo pairs file at {pairs_path} -- skipping sign-accuracy.")

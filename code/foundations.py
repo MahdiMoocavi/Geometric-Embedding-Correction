@@ -88,7 +88,12 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
+import importlib.metadata
+import json
 import os
+import platform
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -117,18 +122,25 @@ import pandas as pd
 
 def load_item_pool(item_metadata_path: str) -> list[str]:
     """
-    The single source of item text for this entire pipeline. Returns item
-    strings in item_metadata.csv's row order -- the canonical order every
-    other file (embeddings.csv, similarity matrices, pair CSVs) is defined
-    relative to. Nothing else in this codebase should hardcode item text.
+    The single source of item text for the pipeline. Returns strings in the
+    metadata file's row order, which defines canonical item order.
     """
     if not os.path.exists(item_metadata_path):
         raise FileNotFoundError(
-            f"{item_metadata_path} not found -- item_metadata.csv is now the only "
-            f"source of item text for this pipeline (see Section 1 docstring above)."
+            f"{item_metadata_path} not found -- item_metadata.csv is the only "
+            f"source of item text for this pipeline."
         )
-    return pd.read_csv(item_metadata_path)["item"].tolist()
-
+    frame = pd.read_csv(item_metadata_path)
+    if "item" not in frame.columns:
+        raise ValueError(f"{item_metadata_path} must contain an 'item' column.")
+    if frame["item"].isna().any():
+        raise ValueError(f"{item_metadata_path} contains blank item text.")
+    items = frame["item"].astype(str).tolist()
+    if not items or any(not item.strip() for item in items):
+        raise ValueError(f"{item_metadata_path} contains an empty item pool or blank item text.")
+    if len(items) != len(set(items)):
+        raise ValueError(f"{item_metadata_path} contains duplicate item text.")
+    return items
 
 
 
@@ -136,30 +148,43 @@ def load_item_pool(item_metadata_path: str) -> list[str]:
 # SECTION 2 -- RAW EMBEDDINGS AND COSINE SIMILARITY
 # =============================================================================
 
-def compute_embeddings(texts: list[str], model_name: str = "all-mpnet-base-v2") -> np.ndarray:
+DEFAULT_EMBEDDING_MODEL = "all-mpnet-base-v2"
+
+
+def _resolved_model_revision(model: object) -> str | None:
+    """Best-effort read of the Hub commit recorded by Transformers after load."""
+    modules = getattr(model, "_modules", {})
+    for module in modules.values():
+        config = getattr(getattr(module, "auto_model", None), "config", None)
+        revision = getattr(config, "_commit_hash", None)
+        if revision:
+            return str(revision)
+    return None
+
+
+def compute_embeddings(
+    texts: list[str],
+    model_name: str = DEFAULT_EMBEDDING_MODEL,
+    model_revision: str | None = None,
+    metadata_out: dict[str, object] | None = None,
+) -> np.ndarray:
     """
-    Encode item text into dense vectors with a pretrained sentence-transformer.
-
-    For readers without an NLP background: a "sentence embedding" is a fixed-
-    length list of numbers (here, 768 of them) that a neural network produces
-    for a piece of text, trained so that semantically similar sentences end
-    up as nearby vectors. It's a numeric proxy for meaning, not a set of
-    a-priori interpretable dimensions.
-
-    Import is deliberately LOCAL to this function, not at module level. This
-    keeps sentence-transformers (a heavy dependency: torch + transformers)
-    out of every other code path in this pipeline -- content_blind_
-    corrections.py, content_aware_corrections.py, and the --mode empirical
-    path below never need it, since they all operate on already-saved
-    embeddings or on raw survey responses.
-
-    Returns
-    -------
-    np.ndarray, shape (n_items, n_dims) -- 768 dims for all-mpnet-base-v2.
+    Encode item text with Sentence Transformers. If metadata_out is supplied,
+    record the requested and resolved model revisions so the run can be
+    reproduced from its embedding_manifest.json.
     """
     from sentence_transformers import SentenceTransformer
-    model = SentenceTransformer(model_name)
-    return model.encode(texts, convert_to_numpy=True, show_progress_bar=True)
+
+    kwargs = {"revision": model_revision} if model_revision else {}
+    model = SentenceTransformer(model_name, **kwargs)
+    embeddings = model.encode(texts, convert_to_numpy=True, show_progress_bar=True)
+    if metadata_out is not None:
+        metadata_out.update({
+            "model_name": model_name,
+            "requested_model_revision": model_revision,
+            "resolved_model_revision": _resolved_model_revision(model),
+        })
+    return embeddings
 
 
 def cosine_similarity_matrix(embeddings: np.ndarray) -> np.ndarray:
@@ -204,31 +229,65 @@ def save_similarity_csv(similarity: np.ndarray, filename: str) -> None:
             writer.writerow(row.tolist())
 
 
-def load_embeddings(embeddings_path: str) -> tuple[list[str], np.ndarray]:
+def load_embeddings(
+    embeddings_path: str, expected_items: list[str] | None = None
+) -> tuple[list[str], np.ndarray]:
     """
-    Load a previously saved embeddings.csv. Every downstream script calls
-    this instead of compute_embeddings() -- embeddings are computed exactly
-    once (`python foundations.py --mode embeddings`) and reused from disk
-    everywhere else in the pipeline.
+    Load saved embeddings and validate row identity, numeric values, and
+    optional canonical item order before any pairwise evaluation.
     """
     if not os.path.exists(embeddings_path):
         raise FileNotFoundError(
             f"{embeddings_path} not found. Run `python foundations.py --mode embeddings` "
-            f"first -- every later step reads the saved baseline; none of them recompute it."
+            f"first -- later steps reuse this saved baseline."
         )
-    df = pd.read_csv(embeddings_path)
-    items = df["item"].tolist()
-    embeddings = df.drop(columns=["item"]).to_numpy()
+    frame = pd.read_csv(embeddings_path)
+    if "item" not in frame.columns:
+        raise ValueError(f"{embeddings_path} must contain an 'item' column.")
+    if frame["item"].isna().any():
+        raise ValueError(f"{embeddings_path} contains blank item labels.")
+    items = frame["item"].astype(str).tolist()
+    if not items or len(items) != len(set(items)):
+        raise ValueError(f"{embeddings_path} has an empty or duplicated item list.")
+    if expected_items is not None and items != list(expected_items):
+        first_mismatch = next(
+            (i for i, (actual, expected) in enumerate(zip(items, expected_items))
+             if actual != expected),
+            min(len(items), len(expected_items)),
+        )
+        raise ValueError(
+            f"{embeddings_path} item labels/order do not match item_metadata.csv "
+            f"(first mismatch at row {first_mismatch + 1}; "
+            f"loaded {len(items)} items, expected {len(expected_items)})."
+        )
+    try:
+        embeddings = frame.drop(columns=["item"]).to_numpy(dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{embeddings_path} contains non-numeric embedding values.") from exc
+    if embeddings.ndim != 2 or embeddings.shape[0] != len(items) or embeddings.shape[1] == 0:
+        raise ValueError(f"{embeddings_path} has an invalid embedding matrix shape: {embeddings.shape}.")
+    if not np.isfinite(embeddings).all():
+        raise ValueError(f"{embeddings_path} contains NaN or infinite embedding values.")
     return items, embeddings
 
 
 def load_item_metadata(path: str) -> pd.DataFrame:
-    """domain (N/E/O/A/C), facet_code (e.g. 'N1'), keyed ('plus'/'minus')
-    per item. See item_metadata.csv -- verified two independent ways against
-    the actual IPIP-NEO-300 scoring key, zero mismatches on 299/300 checked."""
+    """Load item labels and validate the fields required by the corrections."""
     if not os.path.exists(path):
         raise FileNotFoundError(f"{path} not found -- required for content-aware corrections.")
-    return pd.read_csv(path).set_index("item")
+    frame = pd.read_csv(path)
+    required = {"item", "domain", "facet_code", "keyed"}
+    missing = sorted(required - set(frame.columns))
+    if missing:
+        raise ValueError(f"{path} is missing required column(s): {', '.join(missing)}.")
+    if frame[list(required)].isna().any().any():
+        raise ValueError(f"{path} contains blank item, domain, facet, or keying metadata.")
+    if frame["item"].duplicated().any():
+        raise ValueError(f"{path} contains duplicate item text.")
+    invalid_keys = sorted(set(frame["keyed"].astype(str)) - {"plus", "minus"})
+    if invalid_keys:
+        raise ValueError(f"{path} contains invalid keying labels: {invalid_keys}.")
+    return frame.set_index("item")
 
 
 def load_reverse_keyed_pairs(path: str) -> list[tuple[str, str]]:
@@ -244,42 +303,68 @@ def load_reverse_keyed_pairs(path: str) -> list[tuple[str, str]]:
 
 def load_same_keyed_control_pairs(path: str) -> list[tuple[str, str]]:
     """
-    Same-facet pairs that share the SAME keying direction (both plus, or
-    both minus) -- the artifact-control counterpart to the reverse-keyed
-    pairs above. These experience the identical mechanical group-centering
-    pull described in group_center()'s docstring, but should genuinely stay
-    POSITIVELY related, since they measure the same facet in the same
-    direction. Compare this set's results against the reverse-keyed set's
-    results, not either one in isolation -- see content_aware_corrections.py.
+    Same-facet pairs with the same keying direction, used as an artifact-control set.
     """
     if not os.path.exists(path):
         raise FileNotFoundError(f"{path} not found -- required for artifact-controlled evaluation.")
-    df = pd.read_csv(path)
-    return list(zip(df["item_a"], df["item_b"]))
+    frame = pd.read_csv(path)
+    return list(zip(frame["item_a"], frame["item_b"]))
+
+
+def validate_pair_items(
+    pairs: list[tuple[str, str]], items: list[str], label: str
+) -> None:
+    """Fail clearly if an evaluation-pair file is stale, incomplete, or malformed."""
+    item_set = set(items)
+    missing = sorted({item for pair in pairs for item in pair} - item_set)
+    if missing:
+        raise ValueError(f"{label} contains item(s) absent from embeddings.csv: {missing[:5]}")
+    self_pairs = [(a, b) for a, b in pairs if a == b]
+    if self_pairs:
+        raise ValueError(f"{label} contains self-pairs: {self_pairs[:3]}")
+    normalized = [frozenset(pair) for pair in pairs]
+    if len(normalized) != len(set(normalized)):
+        raise ValueError(f"{label} contains duplicate pairs (ignoring pair order).")
 
 
 def check_similarity_matrix(similarity: np.ndarray, label: str = "") -> None:
-    """
-    Cheap sanity check run after computing every condition in this project.
-    Catches the most common way a similarity matrix silently goes wrong:
-    wrong shape, broken symmetry (a bug in how a correction was applied), or
-    NaNs (typically a division by a near-zero norm). Does not raise on the
-    diagonal-equals-1 property, because that CAN legitimately fail for a
-    group-centered condition if some item's embedding happens to exactly
-    equal its own group mean (a zero vector) -- vanishingly unlikely with
-    continuous embeddings, but a hard assert would be the wrong failure mode
-    for a rare, non-catastrophic edge case; a warning is printed instead.
-    """
+    """Check shape, symmetry, and finite values for a similarity matrix."""
+    if similarity.ndim != 2:
+        raise ValueError(f"[{label}] similarity matrix must be two-dimensional.")
     n_rows, n_cols = similarity.shape
     tag = f"[{label}] " if label else ""
-    assert n_rows == n_cols, f"{tag}similarity matrix is not square: {similarity.shape}"
-    assert np.allclose(similarity, similarity.T, atol=1e-6), f"{tag}similarity matrix is not symmetric"
-    assert not np.isnan(similarity).any(), f"{tag}similarity matrix contains NaNs"
+    if n_rows != n_cols or n_rows == 0:
+        raise ValueError(f"{tag}similarity matrix must be a non-empty square matrix: {similarity.shape}")
+    if not np.allclose(similarity, similarity.T, atol=1e-6):
+        raise ValueError(f"{tag}similarity matrix is not symmetric.")
+    if not np.isfinite(similarity).all():
+        raise ValueError(f"{tag}similarity matrix contains NaN or infinite values.")
     diag = np.diag(similarity)
     if not np.allclose(diag, 1.0, atol=1e-4):
         off = np.where(~np.isclose(diag, 1.0, atol=1e-4))[0]
         print(f"WARNING: {tag}{len(off)} item(s) have self-similarity != 1.0 "
               f"(likely a near-zero-norm vector after correction), indices: {off[:5]}...")
+
+
+def positive_semidefinite_diagnostics(
+    similarity: np.ndarray, relative_tolerance: float = 1e-8
+) -> dict[str, float | int | bool]:
+    """
+    Report whether a symmetric similarity matrix is PSD within a scale-aware
+    numerical tolerance. This reports diagnostics only; it never modifies
+    the matrix or silently projects it onto the PSD cone.
+    """
+    check_similarity_matrix(similarity)
+    eigenvalues = np.linalg.eigvalsh((similarity + similarity.T) / 2)
+    scale = max(1.0, float(np.max(np.abs(eigenvalues))))
+    tolerance = relative_tolerance * scale
+    below_tolerance = int(np.count_nonzero(eigenvalues < -tolerance))
+    return {
+        "minimum_eigenvalue": float(eigenvalues[0]),
+        "negative_eigenvalue_count": below_tolerance,
+        "psd_tolerance": float(tolerance),
+        "is_psd_within_tolerance": below_tolerance == 0,
+    }
 
 
 def visualize_similarity_matrix(embeddings_path: str, similarity_path: str, output_path: str) -> str:
@@ -491,22 +576,22 @@ def group_center(vectors: np.ndarray, items: list[str], group_of: dict[str, str]
     A MECHANICAL EFFECT THIS FUNCTION INTRODUCES, AND WHY IT MATTERS
     --------------------------------------------------------------------
     Centering within a group of size k forces that group's residuals to
-    sum to exactly zero -- pure arithmetic. For iid vectors, this
-    constraint alone induces an expected pairwise cosine similarity of
-    -1/(k-1) between ANY two members of the group, independent of content.
-    For facets (k=10 items each), that floor is -1/9 = -0.111 -- verified
-    directly in this project via a random-noise stress test that reproduced
-    -0.111 almost exactly with zero real signal present. See
-    mechanical_centering_floor() below.
+    sum to exactly zero -- pure arithmetic. For independent, equal-variance
+    coordinates, this gives an expected pairwise correlation reference of
+    -1/(k-1). Cosines between the residual vectors are normalized dot
+    products, so their average is only expected to approach this reference
+    under additional conditions such as high dimension and similar residual
+    norms. For facets (k=10), the correlation reference is -1/9 = -0.111.
+    A random-noise stress test can illustrate this effect, but the value is
+    not an exact universal cosine floor. See mechanical_centering_floor().
 
     This means facet-level sign-accuracy numbers are NOT purely semantic:
-    part of any pair's negativity comes from group size alone. The
-    evaluation in content_aware_corrections.py controls for this directly
-    by comparing reverse-keyed pairs against a same-facet, SAME-keyed
-    control set that experiences the identical mechanical pull but should
-    genuinely stay positive -- the GAP between the two, not the raw
-    negative number alone, is the artifact-controlled evidence for real
-    signal. Report both, not just the raw sign-accuracy figure.
+    group centering changes all within-facet residuals, regardless of keying.
+    The evaluation in content_aware_corrections.py compares reverse-keyed
+    pairs with same-facet, same-keyed controls. The transformation is the
+    same, but the two pair sets need not have identical similarity shifts;
+    inspect per-facet contrasts and sign rates rather than treating one
+    pooled gap as a complete artifact adjustment.
 
     `vectors` is whatever representation is being centered -- delta for the
     "blanket" conditions in this project, or g^DT / g^FR for the "nested"
@@ -531,22 +616,19 @@ def group_center(vectors: np.ndarray, items: list[str], group_of: dict[str, str]
 
 def mechanical_centering_floor(group_size: int) -> float:
     """
-    The expected pairwise cosine similarity that group-centering induces
-    between ANY two members of a group of this size, from the sum-to-zero
-    constraint alone -- zero real signal required. Derivation: for iid
-    x_1..x_k with mean x_bar, Cov(x_i - x_bar, x_j - x_bar) = -sigma^2/k for
-    i != j, giving correlation -1/(k-1) after normalizing by
-    Var(x_i - x_bar) = sigma^2 (1 - 1/k). Verified empirically in this
-    project via a random-noise stress test (see project history) that
-    reproduced this exact prediction on facet-sized groups (k=10) to three
-    decimal places.
+    Return the theoretical pairwise correlation reference -1/(k-1) for
+    independent, equal-variance coordinates after centering a group of size
+    k. This follows from Cov(x_i - x_bar, x_j - x_bar) = -sigma^2/k and
+    Var(x_i - x_bar) = sigma^2(1 - 1/k) for i != j.
 
-    Use this as a reference point when reading any result produced by
-    group_center(), never as a thing to report on its own -- it's the floor
-    a result needs to be understood RELATIVE TO, not a result itself.
+    This correlation reference is not an exact expected cosine for arbitrary
+    finite-dimensional embedding vectors: cosine normalizes each residual
+    vector by its own norm. It may be a useful approximation when residual
+    norms are similar and dimension is high. Use it as context, not as a
+    universal floor or standalone result.
     """
     if group_size <= 1:
-        raise ValueError("group_size must be >= 2 for a pairwise correlation to be defined")
+        raise ValueError("group_size must be >= 2 for a pairwise correlation reference.")
     return -1.0 / (group_size - 1)
 
 
@@ -711,6 +793,11 @@ def build_comparison_summary(
             "mean_offdiag_sim": mean_offdiag_similarity(sim),
             "structure_corr_vs_reference": 1.0 if name == reference_name else structure_preservation(reference_sim, sim),
         }
+        psd = positive_semidefinite_diagnostics(sim)
+        row["minimum_eigenvalue"] = psd["minimum_eigenvalue"]
+        row["negative_eigenvalue_count"] = psd["negative_eigenvalue_count"]
+        row["psd_tolerance"] = psd["psd_tolerance"]
+        row["is_psd_within_tolerance"] = psd["is_psd_within_tolerance"]
         if pairs:
             diag = reverse_keyed_diagnostics(sim, items, pairs, empirical_signs=empirical_signs)
             row["mean_reverse_keyed_sim"] = diag["mean_reverse_keyed_sim"]
@@ -810,7 +897,7 @@ def load_empirical_correlation_matrix(path: str) -> np.ndarray:
         raise FileNotFoundError(
             f"{path} not found. Run `python foundations.py --mode empirical --input <file>` "
             f"wherever the real response data lives, then copy the resulting "
-            f"empirical_correlation_matrix.csv into this directory."
+            f"empirical_correlation_matrix.csv into data/derived/."
         )
     return pd.read_csv(path, header=None).to_numpy()
 
@@ -967,26 +1054,129 @@ def filter_to_english_speaking_countries(
 # ENTRY POINT
 # =============================================================================
 
-def _run_embeddings_mode(base_dir: str, force: bool, plot: bool) -> None:
-    embeddings_path = os.path.join(base_dir, "embeddings.csv")
-    similarity_path = os.path.join(base_dir, "similarity_matrix_1_raw.csv")
-    metadata_path = os.path.join(base_dir, "item_metadata.csv")
+def _item_text_sha256(items: list[str]) -> str:
+    payload = json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
-    if not force and os.path.exists(embeddings_path) and os.path.exists(similarity_path):
-        print(f"Already exists: {embeddings_path}, {similarity_path} (pass --force to recompute).")
-    else:
-        item_stems = load_item_pool(metadata_path)
-        embeddings = compute_embeddings(item_stems)
+
+def _package_versions() -> dict[str, str]:
+    versions: dict[str, str] = {}
+    for package in ("sentence-transformers", "transformers", "torch", "numpy", "pandas"):
+        try:
+            versions[package] = importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError:
+            continue
+    return versions
+
+
+def _embedding_cache_status(
+    embeddings_path: str,
+    similarity_path: str,
+    manifest_path: str,
+    item_stems: list[str],
+    model_name: str,
+    model_revision: str | None,
+) -> tuple[bool, str]:
+    """Reuse a cache only when its manifest, item order, and raw matrix agree."""
+    if not all(os.path.exists(path) for path in (embeddings_path, similarity_path, manifest_path)):
+        return False, "embeddings, raw similarities, or the run manifest is missing"
+    try:
+        with open(manifest_path, encoding="utf-8") as f:
+            manifest = json.load(f)
+        if manifest.get("item_text_sha256") != _item_text_sha256(item_stems):
+            return False, "the cached item-text fingerprint does not match item_metadata.csv"
+        if manifest.get("model_name") != model_name:
+            return False, "the cached model name does not match the requested model"
+        if model_revision and model_revision not in (
+            manifest.get("requested_model_revision"),
+            manifest.get("resolved_model_revision"),
+        ):
+            return False, "the requested model revision does not match the cached revision"
+        _, embeddings = load_embeddings(embeddings_path, expected_items=item_stems)
+        raw_similarity = pd.read_csv(similarity_path, header=None).to_numpy(dtype=np.float64)
+        check_similarity_matrix(raw_similarity, label="cached_1_raw")
+        if raw_similarity.shape != (len(item_stems), len(item_stems)):
+            return False, "the cached raw similarity matrix has the wrong shape"
+        if not np.allclose(
+            raw_similarity, cosine_similarity_matrix(embeddings), atol=1e-7, rtol=1e-7
+        ):
+            return False, "the cached raw matrix does not match the cached embeddings"
+        if manifest.get("embedding_shape") != list(embeddings.shape):
+            return False, "the cached embedding shape does not match its manifest"
+    except Exception as exc:
+        return False, f"the cache could not be validated ({type(exc).__name__}: {exc})"
+    return True, "validated"
+
+
+def _write_embedding_manifest(
+    manifest_path: str,
+    item_stems: list[str],
+    embeddings: np.ndarray,
+    model_metadata: dict[str, object],
+) -> None:
+    manifest = {
+        "schema_version": 1,
+        **model_metadata,
+        "item_count": len(item_stems),
+        "embedding_shape": list(embeddings.shape),
+        "item_text_sha256": _item_text_sha256(item_stems),
+        "python_version": platform.python_version(),
+        "package_versions": _package_versions(),
+        "encode_kwargs": {"normalize_embeddings": False},
+    }
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+
+def _run_embeddings_mode(
+    base_dir: str,
+    force: bool,
+    plot: bool,
+    model_name: str = DEFAULT_EMBEDDING_MODEL,
+    model_revision: str | None = None,
+) -> None:
+    project_root = Path(base_dir)
+    metadata_path = project_root / "data" / "metadata" / "item_metadata.csv"
+    derived_dir = project_root / "data" / "derived"
+    derived_dir.mkdir(parents=True, exist_ok=True)
+    embeddings_path = derived_dir / "embeddings.csv"
+    similarity_path = derived_dir / "similarity_matrix_1_raw.csv"
+    manifest_path = derived_dir / "embedding_manifest.json"
+    item_stems = load_item_pool(str(metadata_path))
+
+    cache_is_current = False
+    if not force:
+        cache_is_current, reason = _embedding_cache_status(
+            embeddings_path, similarity_path, manifest_path,
+            item_stems, model_name, model_revision,
+        )
+        if cache_is_current:
+            print(f"Validated cached embeddings and raw similarities using {manifest_path}.")
+        else:
+            print(f"Cache not reused: {reason}. Recomputing embeddings.")
+
+    if not cache_is_current:
+        model_metadata: dict[str, object] = {}
+        embeddings = compute_embeddings(
+            item_stems, model_name=model_name,
+            model_revision=model_revision, metadata_out=model_metadata,
+        )
         similarity = cosine_similarity_matrix(embeddings)
         check_similarity_matrix(similarity, label="1_raw")
         save_embeddings_csv(item_stems, embeddings, embeddings_path)
         save_similarity_csv(similarity, similarity_path)
+        _write_embedding_manifest(manifest_path, item_stems, embeddings, model_metadata)
         print(f"Embeddings shape: {embeddings.shape}")
         print(f"Saved -> {embeddings_path}")
         print(f"Saved -> {similarity_path}")
+        print(f"Saved run provenance -> {manifest_path}")
+        if not model_metadata.get("resolved_model_revision"):
+            print("WARNING: the model's resolved Hub commit was not exposed by this Sentence Transformers version. "
+                  "Pass --model-revision with a commit SHA for a fully pinned rerun.")
 
     if plot:
-        heatmap_path = os.path.join(base_dir, "heatmap_1_raw.png")
+        heatmap_path = str(derived_dir / "heatmap_1_raw.png")
         visualize_similarity_matrix(embeddings_path, similarity_path, heatmap_path)
         print(f"Saved -> {heatmap_path}")
 
@@ -998,6 +1188,8 @@ def _run_empirical_mode(
     country_column: str = "country",
     apply_country_filter: bool = True,
 ) -> None:
+    derived_dir = Path(base_dir) / "data" / "derived"
+    derived_dir.mkdir(parents=True, exist_ok=True)
     read_columns = list(ITEM_RESPONSE_COLUMNS)
     if apply_country_filter:
         read_columns = read_columns + [country_column]
@@ -1012,7 +1204,7 @@ def _run_empirical_mode(
 
     if apply_country_filter:
         df, dropped = filter_to_english_speaking_countries(df, country_column=country_column)
-        dropped_log_path = os.path.join(base_dir, "empirical_excluded_non_english_speaking.csv")
+        dropped_log_path = str(derived_dir / "empirical_excluded_non_english_speaking.csv")
         dropped[[country_column]].to_csv(dropped_log_path, index=False)
         print(f"Saved excluded-respondent country log -> {dropped_log_path}")
     else:
@@ -1022,7 +1214,8 @@ def _run_empirical_mode(
     df = df[ITEM_RESPONSE_COLUMNS]  # drop country column, enforce canonical numeric order
 
     corr, n_used = compute_empirical_correlation_matrix(df)
-    output_path = os.path.join(base_dir, output_name)
+    output_file = Path(output_name)
+    output_path = output_file if output_file.is_absolute() else derived_dir / output_file
     pd.DataFrame(corr).to_csv(output_path, index=False, header=False)
 
     print(f"\nSaved {corr.shape[0]}x{corr.shape[1]} empirical correlation matrix -> {output_path}")
@@ -1039,6 +1232,10 @@ def main() -> None:
     parser.add_argument("--mode", choices=["embeddings", "empirical"], default="embeddings")
     parser.add_argument("--force", action="store_true", help="[embeddings mode] recompute even if cached.")
     parser.add_argument("--skip-plot", action="store_true", help="[embeddings mode] skip the heatmap.")
+    parser.add_argument("--model-name", default=DEFAULT_EMBEDDING_MODEL,
+                        help="[embeddings mode] Sentence Transformers model identifier.")
+    parser.add_argument("--model-revision", default=None,
+                        help="[embeddings mode] optional Hub revision or commit SHA; prefer a commit SHA for repeatability.")
     parser.add_argument("--input", type=str, default=None,
                          help="[empirical mode] path to response data (.parquet or .csv) with i1..i300 columns.")
     parser.add_argument("--output", type=str, default="empirical_correlation_matrix.csv",
@@ -1050,10 +1247,13 @@ def main() -> None:
                               "(Kachru Inner Circle). Off by default -- filtering is the intended run.")
     args = parser.parse_args()
 
-    base_dir = os.path.dirname(os.path.abspath(__file__))
+    base_dir = str(Path(__file__).resolve().parent.parent)
 
     if args.mode == "embeddings":
-        _run_embeddings_mode(base_dir, force=args.force, plot=not args.skip_plot)
+        _run_embeddings_mode(
+            base_dir, force=args.force, plot=not args.skip_plot,
+            model_name=args.model_name, model_revision=args.model_revision,
+        )
     else:
         if not args.input:
             parser.error("--mode empirical requires --input <path to response data>")

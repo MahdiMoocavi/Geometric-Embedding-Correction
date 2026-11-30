@@ -1,4 +1,6 @@
-# Recomputable, relatively large numeric artifacts
+# Recomputable outputs
+data/derived/*
+!data/derived/.gitignore
 embeddings.csv
 similarity_matrix_*.csv
 empirical_correlation_matrix.csv
