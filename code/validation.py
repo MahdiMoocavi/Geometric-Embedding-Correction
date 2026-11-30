@@ -15,12 +15,14 @@ import pandas as pd
 from foundations import (
     DEFAULT_EMBEDDING_MODEL,
     cosine_similarity_matrix,
+    drop_top_pcs,
     ensure_embeddings,
     group_center,
     load_embeddings,
     load_item_metadata,
     save_similarity_csv,
     splice_by_scope,
+    zca_whiten,
 )
 from content_blind_corrections import compute_content_blind_similarities
 from content_aware_corrections import compute_content_aware_similarities
@@ -407,6 +409,30 @@ def _evaluate_primary(
     return rows
 
 
+def _evaluate_target_sensitivities(
+    model: str,
+    methods: dict[str, np.ndarray],
+    targets: dict[str, np.ndarray],
+    sign_thresholds: list[float],
+) -> list[dict[str, Any]]:
+    """Keep alternate empirical targets separate from the primary table."""
+    rows = []
+    i, j = np.triu_indices(next(iter(targets.values())).shape[0], k=1)
+    for target_name in ("raw_spearman", "keyed_pearson", "keyed_spearman"):
+        truth = targets[target_name][i, j]
+        for method in METHOD_ORDER:
+            family, uses_labels = METHOD_INFO[method]
+            rows.append({
+                "model": model,
+                "method": method,
+                "method_family": family,
+                "uses_domain_or_facet_labels": uses_labels,
+                "target": target_name,
+                **_pair_metrics(truth, methods[method][i, j], sign_thresholds),
+            })
+    return rows
+
+
 def _evaluate_scopes(
     model: str,
     methods: dict[str, np.ndarray],
@@ -649,11 +675,12 @@ def _evaluate_item_holdout(
 def _parameter_methods(
     embeddings: np.ndarray, items: list[str], metadata: pd.DataFrame
 ) -> dict[str, np.ndarray]:
+    """Build alternate PCA-count and ZCA-strength variants."""
     domain_of, facet_of = metadata["domain"].to_dict(), metadata["facet_code"].to_dict()
     variants: dict[str, np.ndarray] = {}
     for count in (2, 3):
-        base = cosine_similarity_matrix(__import__("foundations").drop_top_pcs(embeddings, count))
-        transformed = __import__("foundations").drop_top_pcs(embeddings, count)
+        transformed = drop_top_pcs(embeddings, m=count)
+        base = cosine_similarity_matrix(transformed)
         domain = cosine_similarity_matrix(group_center(transformed, items, domain_of))
         facet = cosine_similarity_matrix(group_center(transformed, items, facet_of))
         variants[f"drop_top_m{count}"] = base
@@ -661,7 +688,7 @@ def _parameter_methods(
             base, domain, facet, items, domain_of, facet_of
         )
     for alpha in (0.25, 0.75, 1.0):
-        transformed = __import__("foundations").zca_whiten(embeddings, alpha=alpha)
+        transformed = zca_whiten(embeddings, alpha=alpha)
         base = cosine_similarity_matrix(transformed)
         domain = cosine_similarity_matrix(group_center(transformed, items, domain_of))
         facet = cosine_similarity_matrix(group_center(transformed, items, facet_of))
@@ -671,7 +698,6 @@ def _parameter_methods(
             base, domain, facet, items, domain_of, facet_of
         )
     return variants
-
 
 def _safe_filename(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("_") or "model"
@@ -734,6 +760,7 @@ def run_validation(
             models.append((name, vectors, path))
 
     primary_rows: list[dict[str, Any]] = []
+    sensitivity_target_rows: list[dict[str, Any]] = []
     scope_rows: list[dict[str, Any]] = []
     structure_rows: list[dict[str, Any]] = []
     holdout_rows: list[dict[str, Any]] = []
@@ -745,6 +772,9 @@ def run_validation(
     for name, vectors, source_path in models:
         methods = _all_methods(vectors, items, metadata)
         primary_rows.extend(_evaluate_primary(name, methods, targets["raw_pearson"], thresholds))
+        sensitivity_target_rows.extend(
+            _evaluate_target_sensitivities(name, methods, targets, thresholds)
+        )
         scope_rows.extend(_evaluate_scopes(
             name, methods, targets["raw_pearson"], metadata, thresholds
         ))
@@ -777,6 +807,9 @@ def run_validation(
         })
 
     pd.DataFrame(primary_rows).to_csv(output_dir / "primary_method_summary.csv", index=False)
+    pd.DataFrame(sensitivity_target_rows).to_csv(
+        output_dir / "target_sensitivity_summary.csv", index=False
+    )
     pd.DataFrame(scope_rows).to_csv(output_dir / "method_metrics_by_scope.csv", index=False)
     pd.DataFrame(structure_rows).to_csv(output_dir / "structural_recovery.csv", index=False)
     pd.DataFrame(holdout_rows).to_csv(output_dir / "item_disjoint_validation.csv", index=False)
@@ -837,6 +870,7 @@ def run_validation(
         "models": model_audits,
         "outputs": [
             "primary_method_summary.csv",
+            "target_sensitivity_summary.csv",
             "method_metrics_by_scope.csv",
             "structural_recovery.csv",
             "item_disjoint_validation.csv",
