@@ -38,7 +38,9 @@ def compute_embeddings(
 
     kwargs = {"revision": model_revision} if model_revision else {}
     model = SentenceTransformer(model_name, **kwargs)
-    vectors = model.encode(texts, convert_to_numpy=True, show_progress_bar=True)
+    vectors = model.encode(
+        texts, convert_to_numpy=True, normalize_embeddings=False, show_progress_bar=True
+    )
     if metadata_out is not None:
         revision = None
         for module in getattr(model, "_modules", {}).values():
@@ -260,6 +262,7 @@ def ensure_embeddings(
             "item_text_sha256": _item_fingerprint(items),
             "python_version": platform.python_version(),
             "package_versions": _package_versions(),
+            "encode_kwargs": {"normalize_embeddings": False},
         }
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         print(f"Created {len(items)} embeddings with {model_name}.")
