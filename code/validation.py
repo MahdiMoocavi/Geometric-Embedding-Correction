@@ -230,6 +230,7 @@ def _filter_english_sample(
                 "language_value": language_label,
                 "valid_response_rows": 0,
                 "included_as_english_primary_language": 0,
+                "included_via_country_fallback": 0,
                 "excluded_rows": 0,
             })
             lang_row["valid_response_rows"] += 1
@@ -254,6 +255,7 @@ def _filter_english_sample(
             else:
                 country_rows[country_label]["excluded_rows"] += 1
             if language_column:
+                language_rows[language_label]["included_via_country_fallback"] += int(keep)
                 language_rows[language_label]["excluded_rows"] += int(not keep)
         included[i] = keep
         reasons.append(reason)
@@ -265,6 +267,7 @@ def _filter_english_sample(
             "language_value",
             "valid_response_rows",
             "included_as_english_primary_language",
+            "included_via_country_fallback",
             "excluded_rows",
         ],
     )
