@@ -43,7 +43,7 @@ to switch to unsupervised-derived groupings instead, or the circularity
 concern would be real for that metric specifically. It is not a defect in
 what is actually measured here.
 
-THE FOUR NEW CONDITIONS (methodology doc Conditions 5-8)
+THE FOUR NEW CONDITIONS (methodology doc Conditions 4-7)
 --------------------------------------------------------------
     5_domain_blanket      Center every item on its DOMAIN's mean instead of
                            the grand mean, and use that representation for
@@ -144,6 +144,7 @@ from foundations import (
     load_same_keyed_control_pairs,
     load_empirical_correlation_matrix,
     build_empirical_sign_lookup,
+    empirical_pair_diagnostics,
     cosine_similarity_matrix,
     save_similarity_csv,
     mean_center,
@@ -157,7 +158,11 @@ from foundations import (
     structure_preservation,
     plot_comparison,
 )
-from content_blind_corrections import compute_content_blind_similarities
+from content_blind_corrections import (
+    compute_content_blind_similarities,
+    PREREGISTERED_DROP_TOP_M,
+    PREREGISTERED_ZCA_ALPHA,
+)
 
 
 def compute_content_aware_similarities(
@@ -181,8 +186,8 @@ def compute_content_aware_similarities(
         content_blind = compute_content_blind_similarities(embeddings)
 
     delta = mean_center(embeddings)
-    g_dt = drop_top_pcs(embeddings, m=1)
-    g_fr = zca_whiten(embeddings, alpha=0.5, eps_frac=0.01)
+    g_dt = drop_top_pcs(embeddings, m=PREREGISTERED_DROP_TOP_M)
+    g_fr = zca_whiten(embeddings, alpha=PREREGISTERED_ZCA_ALPHA, eps_frac=0.01)
 
     similarities = dict(content_blind)  # conditions 1-4
     similarities["5_domain_blanket"] = cosine_similarity_matrix(group_center(delta, items, domain_of))
@@ -239,9 +244,47 @@ def run(
     else:
         print(f"\nNo pairs file at {pairs_path} -- skipping sign-accuracy.")
 
-    # --- Theoretical evaluation, all 8 conditions together ---
+    # --- PRIMARY evaluation: against REAL empirical data, all 8 conditions.
+    # This -- not the "-1 for every reverse-keyed pair" theoretical
+    # assumption further down -- is the actual validity claim this project
+    # answers to. Sign-accuracy is reported against the empirical CEILING
+    # (the fraction of reverse-keyed pairs that are actually negatively
+    # correlated in real responses), since some pairs the theoretical
+    # keying calls "reverse" are not, in fact, empirically negative --
+    # imperfect item wording, acquiescence bias -- and no correction can be
+    # expected to fix a pair the ground truth itself doesn't support.
+    empirical_available = pairs and os.path.exists(empirical_path)
+    if empirical_available:
+        empirical = load_empirical_correlation_matrix(empirical_path)
+        empirical_signs = build_empirical_sign_lookup(empirical, items, pairs)
+        empirical_summary = build_comparison_summary(
+            similarities, items, pairs=pairs, reference_name="1_raw", empirical_signs=empirical_signs
+        )
+        ceiling = empirical_pair_diagnostics(empirical, items, pairs)
+
+        print("\n=== PRIMARY: full 1-8 comparison vs. REAL empirical data ===")
+        print(f"(empirical ceiling: {ceiling['frac_reverse_keyed_actually_negative']:.1%} of the "
+              f"{ceiling['n_pairs']} reverse-keyed pairs are ACTUALLY negatively correlated in real "
+              f"responses -- treat sign-accuracy relative to this ceiling, not to 100%)")
+        report = empirical_summary[["reverse_keyed_sign_accuracy"]].rename(
+            columns={"reverse_keyed_sign_accuracy": "sign_accuracy_vs_empirical"}
+        ).round(4)
+        report["matrix_corr_vs_empirical"] = [
+            round(structure_preservation(empirical, similarities[name]), 4) for name in report.index
+        ]
+        print(report.to_string())
+        empirical_summary.to_csv(os.path.join(base_dir, "comparison_summary_full_empirical.csv"))
+        print(f"Saved -> {os.path.join(base_dir, 'comparison_summary_full_empirical.csv')}")
+    else:
+        print(f"\n(No empirical validation yet: {empirical_path} not found -- "
+              f"run foundations.py --mode empirical wherever the real response data lives. "
+              f"Everything below is theoretical/provisional, not the final result.)")
+
+    # --- Secondary / provisional: theoretical assumption that every
+    # reverse-keyed pair "should" be exactly negative, all 8 conditions.
     summary = build_comparison_summary(similarities, items, pairs=pairs, reference_name="1_raw")
-    print("\n=== Full comparison, all 8 conditions (theoretical sign-accuracy) ===")
+    label = "supplementary, assumption-based" if empirical_available else "provisional, pending empirical validation"
+    print(f"\n=== Full comparison, all 8 conditions ({label} theoretical sign-accuracy) ===")
     print(summary.round(4).to_string())
     summary_path = os.path.join(base_dir, "comparison_summary_full.csv")
     summary.to_csv(summary_path)
@@ -277,29 +320,6 @@ def run(
     elif pairs:
         print(f"\n(No artifact control: {control_path} not found -- see project notes on why "
               f"this matters for facet-level conditions specifically.)")
-
-    # --- Empirical evaluation, only if available ---
-    if pairs and os.path.exists(empirical_path):
-        empirical = load_empirical_correlation_matrix(empirical_path)
-        empirical_signs = build_empirical_sign_lookup(empirical, items, pairs)
-        empirical_summary = build_comparison_summary(
-            similarities, items, pairs=pairs, reference_name="1_raw", empirical_signs=empirical_signs
-        )
-        print("\n=== Full comparison, all 8 conditions (sign-accuracy vs. REAL empirical data) ===")
-        print(empirical_summary[["reverse_keyed_sign_accuracy"]]
-              .rename(columns={"reverse_keyed_sign_accuracy": "sign_accuracy_vs_empirical"})
-              .round(4).to_string())
-        empirical_summary.to_csv(os.path.join(base_dir, "comparison_summary_full_empirical.csv"))
-
-        # Matrix-level correlation against real data -- the most direct test
-        # of this project's actual premise, independent of any single pair.
-        matrix_corr_rows = {name: structure_preservation(empirical, sim) for name, sim in similarities.items()}
-        print("\n=== Correlation between corrected similarity and REAL empirical item structure ===")
-        for name, val in matrix_corr_rows.items():
-            print(f"  {name:22s} {val:+.4f}")
-    else:
-        print(f"\n(No empirical validation: {empirical_path} not found yet -- "
-              f"run foundations.py --mode empirical wherever the real response data lives.)")
 
     if plot:
         plot_path = os.path.join(base_dir, "comparison_plot_full.png")

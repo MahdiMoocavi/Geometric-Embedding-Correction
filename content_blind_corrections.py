@@ -22,7 +22,7 @@ NOT sufficient on its own. That is not a null result -- it is the empirical
 argument for why file 3 exists, and the numbers below are the evidence for
 that argument, not just a rejected first attempt.
 
-THE FOUR CONDITIONS (methodology doc Conditions 1-4; mean-centering
+THE FOUR CONDITIONS (methodology doc Conditions 1-3, plus mean-centering
 promoted to its own condition rather than being folded silently into the
 others as just a preprocessing step)
 ------------------------------------------------------------------------
@@ -72,6 +72,8 @@ from foundations import (
     load_reverse_keyed_pairs,
     load_empirical_correlation_matrix,
     build_empirical_sign_lookup,
+    empirical_pair_diagnostics,
+    structure_preservation,
     cosine_similarity_matrix,
     save_similarity_csv,
     mean_center,
@@ -80,6 +82,16 @@ from foundations import (
     build_comparison_summary,
     plot_comparison,
 )
+
+# PRE-REGISTERED HYPERPARAMETERS -- locked before any real-data validation
+# was run. drop_top_m=1 is the theory-motivated default (a single constant
+# offset implies a single shared direction to remove -- see drop_top_pcs()
+# docstring in foundations.py); zca_alpha=0.5 is the documented "soft
+# shrink" default. Overriding either via CLI is for sensitivity-sweep
+# exploration ONLY -- the run() banner below flags it as such rather than
+# letting a swept, better-looking number quietly become "the" result.
+PREREGISTERED_DROP_TOP_M = 1
+PREREGISTERED_ZCA_ALPHA = 0.5
 
 
 def compute_content_blind_similarities(
@@ -122,6 +134,11 @@ def run(
     pairs_path = pairs_path or os.path.join(base_dir, "reverse_keyed_pairs.csv")
     empirical_path = empirical_path or os.path.join(base_dir, "empirical_correlation_matrix.csv")
 
+    if drop_top_m != PREREGISTERED_DROP_TOP_M or zca_alpha != PREREGISTERED_ZCA_ALPHA:
+        print(f"*** NON-DEFAULT HYPERPARAMETERS: drop_top_m={drop_top_m}, zca_alpha={zca_alpha} "
+              f"(pre-registered: {PREREGISTERED_DROP_TOP_M}, {PREREGISTERED_ZCA_ALPHA}). "
+              f"Treat this run as an exploratory sensitivity check, NOT the headline result. ***\n")
+
     items, embeddings = load_embeddings(os.path.join(base_dir, "embeddings.csv"))
     print(f"Loaded {len(items)} items x {embeddings.shape[1]} dims\n")
 
@@ -139,32 +156,54 @@ def run(
     else:
         print(f"\nNo pairs file at {pairs_path} -- skipping sign-accuracy.")
 
-    # --- Theoretical evaluation (assumes every reverse-keyed pair "should"
-    # be negative) -- always available, no real response data required.
-    summary = build_comparison_summary(similarities, items, pairs=pairs, reference_name="1_raw")
-    print("\n=== Content-blind comparison (theoretical sign-accuracy) ===")
-    print(summary.round(4).to_string())
-    summary_path = os.path.join(base_dir, "comparison_summary_content_blind.csv")
-    summary.to_csv(summary_path)
-    print(f"Saved -> {summary_path}")
-
-    # --- Empirical evaluation, only if the real correlation matrix has been
-    # supplied (see foundations.py --mode empirical). Skipped gracefully
-    # otherwise, rather than failing the whole run.
-    if pairs and os.path.exists(empirical_path):
+    # --- PRIMARY evaluation: against REAL empirical data, when available.
+    # This is the actual validity claim this project answers to -- not the
+    # "-1 for every reverse-keyed pair" theoretical assumption below, which
+    # is retained only as supplementary context (see file 1's docstring:
+    # some reverse-keyed pairs are not, in fact, empirically negative --
+    # imperfect wording, acquiescence bias -- so a correction's sign-
+    # accuracy should be read against how negative the ground truth
+    # actually is, not against a blanket assumption of -1 for every pair).
+    empirical_available = pairs and os.path.exists(empirical_path)
+    if empirical_available:
         empirical = load_empirical_correlation_matrix(empirical_path)
         empirical_signs = build_empirical_sign_lookup(empirical, items, pairs)
         empirical_summary = build_comparison_summary(
             similarities, items, pairs=pairs, reference_name="1_raw", empirical_signs=empirical_signs
         )
-        print("\n=== Content-blind comparison (sign-accuracy vs. REAL empirical data) ===")
-        print(empirical_summary[["reverse_keyed_sign_accuracy"]]
-              .rename(columns={"reverse_keyed_sign_accuracy": "sign_accuracy_vs_empirical"})
-              .round(4).to_string())
+        ceiling = empirical_pair_diagnostics(empirical, items, pairs)
+
+        print("\n=== PRIMARY: content-blind comparison vs. REAL empirical data ===")
+        print(f"(empirical ceiling: {ceiling['frac_reverse_keyed_actually_negative']:.1%} of the "
+              f"{ceiling['n_pairs']} reverse-keyed pairs are ACTUALLY negatively correlated in real "
+              f"responses -- no correction can exceed this, since the remainder are pairs the "
+              f"theoretical keying got wrong, not pairs any correction failed on)")
+        report = empirical_summary[["reverse_keyed_sign_accuracy"]].rename(
+            columns={"reverse_keyed_sign_accuracy": "sign_accuracy_vs_empirical"}
+        ).round(4)
+        report["matrix_corr_vs_empirical"] = [
+            round(structure_preservation(empirical, similarities[name]), 4) for name in report.index
+        ]
+        print(report.to_string())
         empirical_summary.to_csv(os.path.join(base_dir, "comparison_summary_content_blind_empirical.csv"))
+        print(f"Saved -> {os.path.join(base_dir, 'comparison_summary_content_blind_empirical.csv')}")
     else:
-        print(f"\n(No empirical validation: {empirical_path} not found yet -- "
-              f"run foundations.py --mode empirical wherever the real response data lives.)")
+        print(f"\n(No empirical validation yet: {empirical_path} not found -- "
+              f"run foundations.py --mode empirical wherever the real response data lives. "
+              f"Showing the theoretical (-1 assumption) comparison below as a provisional, "
+              f"non-final reference only.)")
+
+    # --- Secondary / provisional: theoretical assumption that every
+    # reverse-keyed pair "should" be exactly negative. Kept for continuity
+    # and as a sanity check, but NOT the reported result once empirical
+    # data is available -- see rationale above.
+    summary = build_comparison_summary(similarities, items, pairs=pairs, reference_name="1_raw")
+    label = "supplementary, assumption-based" if empirical_available else "provisional, pending empirical validation"
+    print(f"\n=== Content-blind comparison ({label} theoretical sign-accuracy) ===")
+    print(summary.round(4).to_string())
+    summary_path = os.path.join(base_dir, "comparison_summary_content_blind.csv")
+    summary.to_csv(summary_path)
+    print(f"Saved -> {summary_path}")
 
     if plot:
         plot_path = os.path.join(base_dir, "comparison_plot_content_blind.png")

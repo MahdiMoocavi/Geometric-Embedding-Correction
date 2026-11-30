@@ -97,314 +97,39 @@ import pandas as pd
 # =============================================================================
 # SECTION 1 -- THE ITEM POOL
 # =============================================================================
-# The standard, public-domain IPIP-NEO-300 inventory (Goldberg / Johnson,
-# 2014), canonical item order (id 1..300). See item_metadata.csv for the
-# domain / facet / keying-direction annotation of every item below.
+# CHANGE FROM PRIOR VERSION: item text used to live as a hardcoded Python
+# list in this file (ITEM_STEMS) that happened to be byte-identical to a
+# second, independently-maintained copy in the now-retired embedding01.py --
+# two sources of truth for the same 300 strings, with no mechanism to catch
+# the moment they drifted apart. There is now exactly one source: this
+# module's SOLE input is item_metadata.csv (columns: item, domain,
+# facet_num, facet_code, facet_name, keyed). Item text, domain, facet, and
+# keying direction all come from the same file, in the same row order, so
+# there is no second copy of the item pool anywhere in this codebase to
+# audit or let drift.
+#
+# load_item_pool() below is the only function that reads item text for
+# embedding computation; item_metadata.csv's row order IS the canonical
+# IPIP-NEO-300 order (id 1 = "Worry about things.", id 300 = "Often make
+# last-minute plans.") -- already verified against a GitHub data mirror and
+# the five-factor-e PyPI package (zero keying mismatches on 299/300 items
+# cross-checked; see load_item_metadata() below).
 
-ITEM_STEMS: list[str] = [
-    "Worry about things.",
-    "Make friends easily.",
-    "Have a vivid imagination.",
-    "Trust others.",
-    "Complete tasks successfully.",
-    "Get angry easily.",
-    "Love large parties.",
-    "Believe in the importance of art.",
-    "Would never cheat on my taxes.",
-    "Like order.",
-    "Often feel blue.",
-    "Take charge.",
-    "Experience my emotions intensely.",
-    "Make people feel welcome.",
-    "Try to follow the rules.",
-    "Am easily intimidated.",
-    "Am always busy.",
-    "Prefer variety to routine.",
-    "Am easy to satisfy.",
-    "Go straight for the goal.",
-    "Often eat too much.",
-    "Love excitement.",
-    "Like to solve complex problems.",
-    "Dislike being the center of attention.",
-    "Get chores done right away.",
-    "Panic easily.",
-    "Radiate joy.",
-    "Tend to vote for liberal political candidates.",
-    "Sympathize with the homeless.",
-    "Avoid mistakes.",
-    "Fear for the worst.",
-    "Warm up quickly to others.",
-    "Enjoy wild flights of fantasy.",
-    "Believe that others have good intentions.",
-    "Excel in what I do.",
-    "Get irritated easily.",
-    "Talk to a lot of different people at parties.",
-    "Like music.",
-    "Stick to the rules.",
-    "Like to tidy up.",
-    "Dislike myself.",
-    "Try to lead others.",
-    "Feel others' emotions.",
-    "Anticipate the needs of others.",
-    "Keep my promises.",
-    "Am afraid that I will do the wrong thing.",
-    "Am always on the go.",
-    "Like to visit new places.",
-    "Can't stand confrontations.",
-    "Work hard.",
-    "Don't know why I do some of the things I do.",
-    "Seek adventure.",
-    "Love to read challenging material.",
-    "Dislike talking about myself.",
-    "Am always prepared.",
-    "Become overwhelmed by events.",
-    "Have a lot of fun.",
-    "Believe that there is no absolute right or wrong.",
-    "Feel sympathy for those who are worse off than myself.",
-    "Choose my words with care.",
-    "Am afraid of many things.",
-    "Feel comfortable around people.",
-    "Love to daydream.",
-    "Trust what people say.",
-    "Handle tasks smoothly.",
-    "Get upset easily.",
-    "Enjoy being part of a group.",
-    "See beauty in things that others might not notice.",
-    "Use flattery to get ahead.",
-    "Want everything to be \u201cjust right.\u201d",
-    "Am often down in the dumps.",
-    "Can talk others into doing things.",
-    "Am passionate about causes.",
-    "Love to help others.",
-    "Pay my bills on time.",
-    "Find it difficult to approach others.",
-    "Do a lot in my spare time.",
-    "Interested in many things.",
-    "Hate to seem pushy.",
-    "Turn plans into actions.",
-    "Do things I later regret.",
-    "Love action.",
-    "Have a rich vocabulary.",
-    "Consider myself an average person.",
-    "Start tasks right away.",
-    "Feel that I'm unable to deal with things.",
-    "Express childlike joy.",
-    "Believe that criminals should receive help rather than punishment.",
-    "Value cooperation over competition.",
-    "Stick to my chosen path.",
-    "Get stressed out easily.",
-    "Act comfortably with others.",
-    "Like to get lost in thought.",
-    "Believe that people are basically moral.",
-    "Am sure of my ground.",
-    "Am often in a bad mood.",
-    "Involve others in what I am doing.",
-    "Love flowers.",
-    "Use others for my own ends.",
-    "Love order and regularity.",
-    "Have a low opinion of myself.",
-    "Seek to influence others.",
-    "Enjoy examining myself and my life.",
-    "Am concerned about others.",
-    "Tell the truth.",
-    "Am afraid to draw attention to myself.",
-    "Can manage many things at the same time.",
-    "Like to begin new things.",
-    "Have a sharp tongue.",
-    "Plunge into tasks with all my heart.",
-    "Go on binges.",
-    "Enjoy being part of a loud crowd.",
-    "Can handle a lot of information.",
-    "Seldom toot my own horn.",
-    "Get to work at once.",
-    "Can't make up my mind.",
-    "Laugh my way through life.",
-    "Believe in one true religion.",
-    "Suffer from others' sorrows.",
-    "Jump into things without thinking.",
-    "Get caught up in my problems.",
-    "Cheer people up.",
-    "Indulge in my fantasies.",
-    "Believe in human goodness.",
-    "Come up with good solutions.",
-    "Lose my temper.",
-    "Love surprise parties.",
-    "Enjoy the beauty of nature.",
-    "Know how to get around the rules.",
-    "Do things according to a plan.",
-    "Have frequent mood swings.",
-    "Take control of things.",
-    "Try to understand myself.",
-    "Have a good word for everyone.",
-    "Listen to my conscience.",
-    "Only feel comfortable with friends.",
-    "React quickly.",
-    "Prefer to stick with things that I know.",
-    "Contradict others.",
-    "Do more than what's expected of me.",
-    "Love to eat.",
-    "Enjoy being reckless.",
-    "Enjoy thinking about things.",
-    "Believe that I am better than others.",
-    "Carry out my plans.",
-    "Get overwhelmed by emotions.",
-    "Love life.",
-    "Tend to vote for conservative political candidates.",
-    "Am not interested in other people's problems.",
-    "Make rash decisions.",
-    "Am not easily bothered by things.",
-    "Am hard to get to know.",
-    "Spend time reflecting on things.",
-    "Think that all will be well.",
-    "Know how to get things done.",
-    "Rarely get irritated.",
-    "Prefer to be alone.",
-    "Do not like art.",
-    "Cheat to get ahead.",
-    "Often forget to put things back in their proper place.",
-    "Feel desperate.",
-    "Wait for others to lead the way.",
-    "Seldom get emotional.",
-    "Look down on others.",
-    "Break rules.",
-    "Stumble over my words.",
-    "Like to take it easy.",
-    "Dislike changes.",
-    "Love a good fight.",
-    "Set high standards for myself and others.",
-    "Rarely overindulge.",
-    "Act wild and crazy.",
-    "Am not interested in abstract ideas.",
-    "Think highly of myself.",
-    "Find it difficult to get down to work.",
-    "Remain calm under pressure.",
-    "Look at the bright side of life.",
-    "Believe that too much tax money goes to support artists.",
-    "Tend to dislike soft-hearted people.",
-    "Like to act on a whim.",
-    "Am relaxed most of the time.",
-    "Often feel uncomfortable around others.",
-    "Seldom daydream.",
-    "Distrust people.",
-    "Misjudge situations.",
-    "Seldom get mad.",
-    "Want to be left alone.",
-    "Do not like poetry.",
-    "Put people under pressure.",
-    "Leave a mess in my room.",
-    "Feel that my life lacks direction.",
-    "Keep in the background.",
-    "Am not easily affected by my emotions.",
-    "Am indifferent to the feelings of others.",
-    "Break my promises.",
-    "Am not embarrassed easily.",
-    "Like to take my time.",
-    "Don't like the idea of change.",
-    "Yell at people.",
-    "Demand quality.",
-    "Easily resist temptations.",
-    "Willing to try anything once.",
-    "Avoid philosophical discussions.",
-    "Have a high opinion of myself.",
-    "Waste my time.",
-    "Can handle complex problems.",
-    "Laugh aloud.",
-    "Believe laws should be strictly enforced.",
-    "Believe in an eye for an eye.",
-    "Rush into things.",
-    "Am not easily disturbed by events.",
-    "Avoid contacts with others.",
-    "Do not have a good imagination.",
-    "Suspect hidden motives in others.",
-    "Don't understand things.",
-    "Am not easily annoyed.",
-    "Don't like crowded events.",
-    "Do not enjoy going to art museums.",
-    "Pretend to be concerned for others.",
-    "Leave my belongings around.",
-    "Seldom feel blue.",
-    "Have little to say.",
-    "Rarely notice my emotional reactions.",
-    "Make people feel uncomfortable.",
-    "Get others to do my duties.",
-    "Am comfortable in unfamiliar situations.",
-    "Like a leisurely lifestyle.",
-    "Am a creature of habit.",
-    "Insult people.",
-    "Am not highly motivated to succeed.",
-    "Am able to control my cravings.",
-    "Seek danger.",
-    "Have difficulty understanding abstract ideas.",
-    "Know the answers to many questions.",
-    "Need a push to get started.",
-    "Know how to cope.",
-    "Amuse my friends.",
-    "Believe that we coddle criminals too much.",
-    "Try not to think about the needy.",
-    "Do crazy things.",
-    "Don't worry about things that have already happened.",
-    "Am not really interested in others.",
-    "Seldom get lost in thought.",
-    "Am wary of others.",
-    "Have little to contribute.",
-    "Keep my cool.",
-    "Avoid crowds.",
-    "Do not like concerts.",
-    "Take advantage of others.",
-    "Am not bothered by messy people.",
-    "Feel comfortable with myself.",
-    "Don't like to draw attention to myself.",
-    "Experience very few emotional highs and lows.",
-    "Turn my back on others.",
-    "Do the opposite of what is asked.",
-    "Am not bothered by difficult social situations.",
-    "Let things proceed at their own pace.",
-    "Dislike new foods.",
-    "Get back at others.",
-    "Do just enough work to get by.",
-    "Never spend more than I can afford.",
-    "Would never go hang gliding or bungee jumping.",
-    "Am not interested in theoretical discussions.",
-    "Boast about my virtues.",
-    "Have difficulty starting tasks.",
-    "Readily overcome setbacks.",
-    "Am not easily amused.",
-    "Believe that we should be tough on crime.",
-    "Believe people should fend for themselves.",
-    "Act without thinking.",
-    "Adapt easily to new situations.",
-    "Keep others at a distance.",
-    "Have difficulty imagining things.",
-    "Believe that people are essentially evil.",
-    "Don't see the consequences of things.",
-    "Rarely complain.",
-    "Seek quiet.",
-    "Do not enjoy watching dance performances.",
-    "Obstruct others' plans.",
-    "Am not bothered by disorder.",
-    "Am very pleased with myself.",
-    "Hold back my opinions.",
-    "Don't understand people who get emotional.",
-    "Take no time for others.",
-    "Misrepresent the facts.",
-    "Am able to stand up for myself.",
-    "React slowly.",
-    "Am attached to conventional ways.",
-    "Hold a grudge.",
-    "Put little time and effort into my work.",
-    "Never splurge.",
-    "Dislike loud music.",
-    "Avoid difficult reading material.",
-    "Make myself the center of attention.",
-    "Postpone decisions.",
-    "Am calm even in tense situations.",
-    "Seldom joke around.",
-    "Like to stand during the national anthem.",
-    "Can't stand weak people.",
-    "Often make last-minute plans.",
-]
+def load_item_pool(item_metadata_path: str) -> list[str]:
+    """
+    The single source of item text for this entire pipeline. Returns item
+    strings in item_metadata.csv's row order -- the canonical order every
+    other file (embeddings.csv, similarity matrices, pair CSVs) is defined
+    relative to. Nothing else in this codebase should hardcode item text.
+    """
+    if not os.path.exists(item_metadata_path):
+        raise FileNotFoundError(
+            f"{item_metadata_path} not found -- item_metadata.csv is now the only "
+            f"source of item text for this pipeline (see Section 1 docstring above)."
+        )
+    return pd.read_csv(item_metadata_path)["item"].tolist()
 
-assert len(ITEM_STEMS) == 300, f"Expected 300 IPIP-NEO items, found {len(ITEM_STEMS)}"
+
 
 
 # =============================================================================
@@ -1128,20 +853,133 @@ def build_empirical_sign_lookup(
 
 
 # =============================================================================
+# SECTION 5b -- ENGLISH-SPEAKING-COUNTRY SAMPLE RESTRICTION
+# =============================================================================
+# Restricts the empirical validation sample to respondents from
+# predominantly English-speaking countries, as a hard-fact proxy for native
+# English fluency. ecorbari/IPIP300-SCORES has no first-language field --
+# "country" (collected at survey time) is the only nationality/language-
+# adjacent signal available, so this IS a proxy, not a direct measure, and
+# should be reported as one: a UK respondent is not guaranteed to be a
+# native English speaker, and a native English speaker resident in, say,
+# India or the Philippines is excluded by this criterion. It's the best
+# available hard-fact criterion given what the file actually contains.
+#
+# WHY THESE SIX COUNTRIES, SPECIFICALLY
+# ------------------------------------------
+# Restricted to Kachru's (1985) "Inner Circle": countries where English is
+# the majority NATIVE language, not merely an official or administrative
+# one. This deliberately excludes "Outer Circle" countries (e.g. India,
+# Nigeria, Philippines, Singapore) where English is official/widely used in
+# administration and education but is the first language of a minority of
+# the population -- a principled, citable line, not a personal judgment
+# call. Ireland is included even though it sits outside Kachru's original
+# circle diagram, since English is unambiguously the majority home language
+# there (Irish/Gaelic is the constitutional first official language, but
+# not the majority home language).
+#
+#     United States, United Kingdom, Canada, Australia, New Zealand, Ireland
+#
+# STRING MATCHING IS NOT A SINGLE EXACT STRING -- HERE'S WHY
+# ----------------------------------------------------------------
+# The raw "country" field is free text, not an ISO code. Direct inspection
+# of this dataset (rows 0-99 and rows 90,000-90,099 -- ~0.14% of the full
+# 145K, sampled from opposite ends of the file to catch any drift in
+# labeling convention over the data-collection period) found "USA" and
+# "UK" used as abbreviations, while every other country observed in that
+# sample ("Canada", "Australia", "New Zealand", "Ireland", "Denmark",
+# "Singapore", ...) appears as a full name. Matching below therefore uses a
+# documented alias list per country (normalized to lowercase, stripped
+# whitespace) rather than one exact string per country.
+#
+# Because only a small fraction of the 145K rows were directly inspected,
+# filter_to_english_speaking_countries() ALWAYS prints the full
+# value_counts() of the country column before filtering. This is not
+# optional -- it is how any spelling variant NOT in the alias list below
+# becomes visible (e.g. if some other batch of the data used "U.S." or
+# "England" instead), rather than that respondent being silently and
+# incorrectly dropped as non-English-speaking.
+
+ENGLISH_SPEAKING_COUNTRY_ALIASES: dict[str, set[str]] = {
+    "United States": {"usa", "us", "united states", "united states of america", "u.s.a.", "u.s."},
+    "United Kingdom": {"uk", "gb", "united kingdom", "great britain", "u.k.", "england", "scotland", "wales"},
+    "Canada": {"canada"},
+    "Australia": {"australia"},
+    "New Zealand": {"new zealand"},
+    "Ireland": {"ireland"},
+}
+
+_ALL_ENGLISH_ALIASES: set[str] = {
+    alias for aliases in ENGLISH_SPEAKING_COUNTRY_ALIASES.values() for alias in aliases
+}
+
+
+def is_english_speaking_country(country_value: object) -> bool:
+    """
+    True if `country_value` matches one of the Kachru Inner Circle alias
+    sets above, after lowercasing and stripping whitespace. Missing or
+    non-string values return False (excluded) -- a conservative default,
+    since an unknown country should never be assumed English-speaking.
+    """
+    if not isinstance(country_value, str):
+        return False
+    return country_value.strip().lower() in _ALL_ENGLISH_ALIASES
+
+
+def filter_to_english_speaking_countries(
+    df: pd.DataFrame, country_column: str = "country"
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Restrict `df` to rows from Kachru Inner Circle countries. Always prints
+    the country value_counts() before AND after filtering -- see the
+    Section 5b module docstring above for why that print is load-bearing,
+    not decorative, for a proxy filter on an unverified free-text field.
+
+    Returns
+    -------
+    (kept, dropped) : (pd.DataFrame, pd.DataFrame), both including the
+    country column, so `dropped` can be spot-checked for any missed alias.
+    """
+    if country_column not in df.columns:
+        raise ValueError(
+            f"'{country_column}' column not found -- cannot apply the English-speaking-country "
+            f"filter. Pass the correct column via country_column=, or --no-country-filter to skip."
+        )
+
+    print(f"\nCountry value counts BEFORE filtering "
+          f"(top 20 of {df[country_column].nunique()} distinct values):")
+    print(df[country_column].value_counts().head(20).to_string())
+
+    mask = df[country_column].apply(is_english_speaking_country)
+    kept, dropped = df[mask].copy(), df[~mask].copy()
+
+    print(f"\nEnglish-speaking-country filter "
+          f"(Kachru Inner Circle: {', '.join(ENGLISH_SPEAKING_COUNTRY_ALIASES)}):")
+    print(f"  kept:    {len(kept):>7} respondents")
+    print(f"  dropped: {len(dropped):>7} respondents ({len(dropped) / len(df):.1%})")
+    print(f"\nRetained-sample country breakdown:")
+    print(kept[country_column].value_counts().to_string())
+
+    return kept, dropped
+
+
+# =============================================================================
 # ENTRY POINT
 # =============================================================================
 
 def _run_embeddings_mode(base_dir: str, force: bool, plot: bool) -> None:
     embeddings_path = os.path.join(base_dir, "embeddings.csv")
     similarity_path = os.path.join(base_dir, "similarity_matrix_1_raw.csv")
+    metadata_path = os.path.join(base_dir, "item_metadata.csv")
 
     if not force and os.path.exists(embeddings_path) and os.path.exists(similarity_path):
         print(f"Already exists: {embeddings_path}, {similarity_path} (pass --force to recompute).")
     else:
-        embeddings = compute_embeddings(ITEM_STEMS)
+        item_stems = load_item_pool(metadata_path)
+        embeddings = compute_embeddings(item_stems)
         similarity = cosine_similarity_matrix(embeddings)
         check_similarity_matrix(similarity, label="1_raw")
-        save_embeddings_csv(ITEM_STEMS, embeddings, embeddings_path)
+        save_embeddings_csv(item_stems, embeddings, embeddings_path)
         save_similarity_csv(similarity, similarity_path)
         print(f"Embeddings shape: {embeddings.shape}")
         print(f"Saved -> {embeddings_path}")
@@ -1153,22 +991,43 @@ def _run_embeddings_mode(base_dir: str, force: bool, plot: bool) -> None:
         print(f"Saved -> {heatmap_path}")
 
 
-def _run_empirical_mode(base_dir: str, input_path: str, output_name: str) -> None:
+def _run_empirical_mode(
+    base_dir: str,
+    input_path: str,
+    output_name: str,
+    country_column: str = "country",
+    apply_country_filter: bool = True,
+) -> None:
+    read_columns = list(ITEM_RESPONSE_COLUMNS)
+    if apply_country_filter:
+        read_columns = read_columns + [country_column]
+
     if input_path.endswith(".parquet"):
-        df = pd.read_parquet(input_path, columns=ITEM_RESPONSE_COLUMNS)
+        df = pd.read_parquet(input_path, columns=read_columns)
     else:
-        df = pd.read_csv(input_path, usecols=ITEM_RESPONSE_COLUMNS)
+        df = pd.read_csv(input_path, usecols=read_columns)
     missing = [c for c in ITEM_RESPONSE_COLUMNS if c not in df.columns]
     if missing:
         raise ValueError(f"Missing {len(missing)} expected item column(s), e.g. {missing[:5]}.")
-    df = df[ITEM_RESPONSE_COLUMNS]  # enforce canonical numeric order explicitly
+
+    if apply_country_filter:
+        df, dropped = filter_to_english_speaking_countries(df, country_column=country_column)
+        dropped_log_path = os.path.join(base_dir, "empirical_excluded_non_english_speaking.csv")
+        dropped[[country_column]].to_csv(dropped_log_path, index=False)
+        print(f"Saved excluded-respondent country log -> {dropped_log_path}")
+    else:
+        print("\n(--no-country-filter passed: sample NOT restricted by country. "
+              "Do not report this run's numbers as the English-speaking-only result.)")
+
+    df = df[ITEM_RESPONSE_COLUMNS]  # drop country column, enforce canonical numeric order
 
     corr, n_used = compute_empirical_correlation_matrix(df)
     output_path = os.path.join(base_dir, output_name)
     pd.DataFrame(corr).to_csv(output_path, index=False, header=False)
 
     print(f"\nSaved {corr.shape[0]}x{corr.shape[1]} empirical correlation matrix -> {output_path}")
-    print(f"(based on N={n_used} respondents)")
+    print(f"(based on N={n_used} respondents; English-speaking-country filter "
+          f"{'APPLIED' if apply_country_filter else 'NOT applied'})")
     off_diag = corr[~np.eye(corr.shape[0], dtype=bool)]
     print(f"Mean off-diagonal empirical correlation: {off_diag.mean():+.4f}")
 
@@ -1184,6 +1043,11 @@ def main() -> None:
                          help="[empirical mode] path to response data (.parquet or .csv) with i1..i300 columns.")
     parser.add_argument("--output", type=str, default="empirical_correlation_matrix.csv",
                          help="[empirical mode] output filename.")
+    parser.add_argument("--country-column", type=str, default="country",
+                         help="[empirical mode] column holding respondent country (default: 'country').")
+    parser.add_argument("--no-country-filter", action="store_true",
+                         help="[empirical mode] skip the English-speaking-country restriction "
+                              "(Kachru Inner Circle). Off by default -- filtering is the intended run.")
     args = parser.parse_args()
 
     base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -1193,7 +1057,11 @@ def main() -> None:
     else:
         if not args.input:
             parser.error("--mode empirical requires --input <path to response data>")
-        _run_empirical_mode(base_dir, args.input, args.output)
+        _run_empirical_mode(
+            base_dir, args.input, args.output,
+            country_column=args.country_column,
+            apply_country_filter=not args.no_country_filter,
+        )
 
 
 if __name__ == "__main__":
