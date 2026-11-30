@@ -52,7 +52,7 @@ The primary table is primary_method_summary.csv. It contains only the raw-Pearso
 
 ## First descriptive results
 
-A previous validation run used the prepared response file, all-mpnet-base-v2, and the same primary target and eight matrix definitions. The file had no primary-language field, so the country proxy was used for all inclusion decisions: 125,463 of 145,388 complete-response rows were retained and 19,925 excluded. The run compared 44,850 unique item pairs. These are descriptive estimates for one sample and one model.
+A completed run of the refactored pipeline used the prepared response file, all-mpnet-base-v2, and the same primary target and eight matrix definitions. The file had no primary-language field, so the country proxy was used for all inclusion decisions: 125,463 of 145,388 complete-response rows were retained and 19,925 excluded. The run compared 44,850 unique item pairs. These are descriptive estimates for one sample and one model. [See the GitHub Actions run and its downloadable outputs](https://github.com/MahdiMoocavi/Geometric-Embedding-Correction/actions/runs/46509366871).
 
 | Method | Pair Pearson r | Pair Spearman rho | MAE | Sign accuracy (|r| > .10) | Balanced sign accuracy |
 |---|---:|---:|---:|---:|---:|
@@ -67,7 +67,7 @@ A previous validation run used the prepared response file, all-mpnet-base-v2, an
 
 The sign threshold covered 48.4% of pairs. Raw cosine's 62.8% ordinary sign accuracy fell to 50.0% when positive and negative signs were balanced. Mean-centering had the best pair association and ranking; ZCA had the lowest magnitude error. No method led on every measure, and the metadata-informed methods did not improve the all-pair comparison in this run.
 
-The refactored item-held-out analysis now fits each correction using only the training items, then scores pairs whose two items are held out. This is different from the earlier affine-calibration check, so the old calibration numbers are not presented as results from the current item-held-out procedure. Re-run the current script before reporting those results.
+The current item-held-out output fits each correction using only the training items, then scores pairs whose two items are held out. It is different from the earlier affine-calibration check; use item_disjoint_validation.csv from the linked run for the current held-out results, not the old calibration numbers.
 
 ## Scoring and response processing
 
