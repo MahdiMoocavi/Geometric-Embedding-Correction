@@ -259,7 +259,15 @@ def _filter_english_sample(
         reasons.append(reason)
 
     country_audit = pd.DataFrame(country_rows.values())
-    language_audit = pd.DataFrame(language_rows.values())
+    language_audit = pd.DataFrame(
+        language_rows.values(),
+        columns=[
+            "language_value",
+            "valid_response_rows",
+            "included_as_english_primary_language",
+            "excluded_rows",
+        ],
+    )
     if not country_audit.empty:
         country_audit = country_audit.sort_values("valid_response_rows", ascending=False)
     if not language_audit.empty:
