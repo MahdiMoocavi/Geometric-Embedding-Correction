@@ -140,6 +140,7 @@ import pandas as pd
 from foundations import (
     load_embeddings,
     load_item_metadata,
+    validate_pair_items,
     load_reverse_keyed_pairs,
     load_same_keyed_control_pairs,
     load_empirical_correlation_matrix,
@@ -153,7 +154,6 @@ from foundations import (
     group_center,
     splice_by_scope,
     mechanical_centering_floor,
-    reverse_keyed_diagnostics,
     build_comparison_summary,
     structure_preservation,
     plot_comparison,
@@ -211,6 +211,126 @@ def compute_content_aware_similarities(
     return similarities
 
 
+def _pair_metrics_by_facet(
+    similarity: np.ndarray,
+    items: list[str],
+    pairs: list[tuple[str, str]],
+    facet_of: dict[str, str],
+    keyed_of: dict[str, str],
+    expected_keying: str,
+    expected_sign: int,
+    label: str,
+) -> dict[str, dict[str, float | int]]:
+    """Summarize pair means and assumed-sign rates separately within each facet."""
+    index = {item: i for i, item in enumerate(items)}
+    values_by_facet: dict[str, list[float]] = {}
+    for a, b in pairs:
+        if a not in index or b not in index:
+            raise ValueError(f"{label} contains an item absent from embeddings.csv: {(a, b)}")
+        facet_a, facet_b = facet_of.get(a), facet_of.get(b)
+        if facet_a is None or facet_a != facet_b:
+            raise ValueError(f"{label} must contain within-facet pairs: {(a, b)}")
+        key_a, key_b = keyed_of.get(a), keyed_of.get(b)
+        keys_match = key_a == key_b
+        if key_a not in {"plus", "minus"} or key_b not in {"plus", "minus"}:
+            raise ValueError(f"{label} contains an item without a valid keying label: {(a, b)}")
+        if (expected_keying == "opposite" and keys_match) or (
+            expected_keying == "same" and not keys_match
+        ):
+            raise ValueError(f"{label} contains a pair with the wrong keying relation: {(a, b)}")
+        values_by_facet.setdefault(facet_a, []).append(
+            float(similarity[index[a], index[b]])
+        )
+
+    return {
+        facet: {
+            "n_pairs": len(values),
+            "mean_similarity": float(np.mean(values)),
+            "assumed_sign_accuracy": float((np.sign(values) == expected_sign).mean()),
+        }
+        for facet, values in values_by_facet.items()
+    }
+
+
+def _build_artifact_control_summaries(
+    similarities: dict[str, np.ndarray],
+    items: list[str],
+    reverse_pairs: list[tuple[str, str]],
+    control_pairs: list[tuple[str, str]],
+    facet_of: dict[str, str],
+    keyed_of: dict[str, str],
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Keep the pair-weighted aggregate and add equal-weight, within-facet
+    contrasts so keying splits cannot reweight facets differently.
+    """
+    summary_rows = []
+    facet_rows = []
+    for condition, similarity in similarities.items():
+        reverse = _pair_metrics_by_facet(
+            similarity, items, reverse_pairs, facet_of, keyed_of,
+            "opposite", -1, "reverse_keyed_pairs.csv",
+        )
+        control = _pair_metrics_by_facet(
+            similarity, items, control_pairs, facet_of, keyed_of,
+            "same", 1, "same_keyed_control_pairs.csv",
+        )
+        facets = sorted(set(reverse) & set(control))
+        if not facets or set(reverse) != set(control):
+            raise ValueError("Reverse-keyed and control pair sets must cover the same facets.")
+
+        for facet in facets:
+            rev, ctrl = reverse[facet], control[facet]
+            facet_rows.append({
+                "condition": condition,
+                "facet_code": facet,
+                "n_reverse_pairs": rev["n_pairs"],
+                "n_control_pairs": ctrl["n_pairs"],
+                "reverse_keyed_mean": rev["mean_similarity"],
+                "same_keyed_control_mean": ctrl["mean_similarity"],
+                "gap_control_minus_reverse": ctrl["mean_similarity"] - rev["mean_similarity"],
+                "reverse_keyed_negative_sign_rate": rev["assumed_sign_accuracy"],
+                "same_keyed_positive_sign_rate": ctrl["assumed_sign_accuracy"],
+            })
+
+        reverse_n = sum(int(reverse[f]["n_pairs"]) for f in facets)
+        control_n = sum(int(control[f]["n_pairs"]) for f in facets)
+        reverse_mean = sum(
+            reverse[f]["mean_similarity"] * int(reverse[f]["n_pairs"]) for f in facets
+        ) / reverse_n
+        control_mean = sum(
+            control[f]["mean_similarity"] * int(control[f]["n_pairs"]) for f in facets
+        ) / control_n
+        reverse_rate = sum(
+            reverse[f]["assumed_sign_accuracy"] * int(reverse[f]["n_pairs"]) for f in facets
+        ) / reverse_n
+        control_rate = sum(
+            control[f]["assumed_sign_accuracy"] * int(control[f]["n_pairs"]) for f in facets
+        ) / control_n
+
+        summary_rows.append({
+            "condition": condition,
+            "reverse_keyed_mean": reverse_mean,
+            "same_keyed_control_mean": control_mean,
+            "gap": control_mean - reverse_mean,
+            "reverse_keyed_negative_sign_rate": reverse_rate,
+            "same_keyed_positive_sign_rate": control_rate,
+            "mean_facet_gap": float(np.mean([
+                control[f]["mean_similarity"] - reverse[f]["mean_similarity"]
+                for f in facets
+            ])),
+            "mean_facet_reverse_negative_sign_rate": float(np.mean([
+                reverse[f]["assumed_sign_accuracy"] for f in facets
+            ])),
+            "mean_facet_control_positive_sign_rate": float(np.mean([
+                control[f]["assumed_sign_accuracy"] for f in facets
+            ])),
+            "n_facets": len(facets),
+        })
+
+    return pd.DataFrame(summary_rows).set_index("condition"), pd.DataFrame(facet_rows)
+
+
 def run(
     base_dir: str | None = None,
     pairs_path: str | None = None,
@@ -221,10 +341,14 @@ def run(
     pairs_path = pairs_path or os.path.join(base_dir, "reverse_keyed_pairs.csv")
     empirical_path = empirical_path or os.path.join(base_dir, "empirical_correlation_matrix.csv")
 
-    items, embeddings = load_embeddings(os.path.join(base_dir, "embeddings.csv"))
     meta = load_item_metadata(os.path.join(base_dir, "item_metadata.csv"))
+    expected_items = meta.index.tolist()
+    items, embeddings = load_embeddings(
+        os.path.join(base_dir, "embeddings.csv"), expected_items=expected_items
+    )
     domain_of = meta["domain"].to_dict()
     facet_of = meta["facet_code"].to_dict()
+    keyed_of = meta["keyed"].to_dict()
 
     missing = [it for it in items if it not in domain_of]
     if missing:
@@ -240,6 +364,7 @@ def run(
     pairs = []
     if os.path.exists(pairs_path):
         pairs = load_reverse_keyed_pairs(pairs_path)
+        validate_pair_items(pairs, items, "reverse_keyed_pairs.csv")
         print(f"\nLoaded {len(pairs)} reverse-keyed pairs from {pairs_path}")
     else:
         print(f"\nNo pairs file at {pairs_path} -- skipping sign-accuracy.")
@@ -290,33 +415,27 @@ def run(
     summary.to_csv(summary_path)
     print(f"Saved -> {summary_path}")
 
-    # --- Artifact control: group-centering within a facet (k=10 items)
-    # mechanically pulls ANY pair toward -1/(k-1) = -0.111, real signal or
-    # not (see foundations.group_center docstring). Compare reverse-keyed
-    # pairs against same-facet, SAME-keyed pairs, which feel the identical
-    # mechanical pull but should genuinely stay positive -- the GAP is the
-    # artifact-controlled evidence, not the raw negative number alone.
+    # --- Descriptive artifact control. Keep the pair-weighted gap for
+    # continuity and add equal-weight per-facet contrasts plus both assumed-
+    # sign rates. The control's positive sign is a theoretical diagnostic,
+    # not response-derived evidence.
     control_path = os.path.join(base_dir, "same_keyed_control_pairs.csv")
     if pairs and os.path.exists(control_path):
         control_pairs = load_same_keyed_control_pairs(control_path)
-        print(f"\n=== Artifact control: reverse-keyed vs. same-facet same-keyed pairs ===")
-        print(f"(mechanical floor for a 10-item facet: {mechanical_centering_floor(10):+.4f} -- "
-              f"both columns below are pulled toward this by centering alone; "
-              f"the GAP column is what's left after subtracting that shared pull)")
-        rows = []
-        for name, sim in similarities.items():
-            rev = reverse_keyed_diagnostics(sim, items, pairs)
-            ctrl = reverse_keyed_diagnostics(sim, items, control_pairs)
-            rows.append({
-                "condition": name,
-                "reverse_keyed_mean": rev["mean_reverse_keyed_sim"],
-                "same_keyed_control_mean": ctrl["mean_reverse_keyed_sim"],  # same field, different pair list
-                "gap": ctrl["mean_reverse_keyed_sim"] - rev["mean_reverse_keyed_sim"],
-            })
-        control_summary = pd.DataFrame(rows).set_index("condition")
+        validate_pair_items(control_pairs, items, "same_keyed_control_pairs.csv")
+        print("\n=== Artifact control: pair-weighted and facet-balanced summaries ===")
+        print(f"(group-centering reference for k=10: {mechanical_centering_floor(10):+.4f}; "
+              "reference only, not a universal expected cosine)")
+        control_summary, control_by_facet = _build_artifact_control_summaries(
+            similarities, items, pairs, control_pairs, facet_of, keyed_of
+        )
         print(control_summary.round(4).to_string())
-        control_summary.to_csv(os.path.join(base_dir, "comparison_summary_artifact_control.csv"))
-        print(f"Saved -> {os.path.join(base_dir, 'comparison_summary_artifact_control.csv')}")
+        summary_path = os.path.join(base_dir, "comparison_summary_artifact_control.csv")
+        control_summary.to_csv(summary_path)
+        print(f"Saved -> {summary_path}")
+        by_facet_path = os.path.join(base_dir, "comparison_summary_artifact_control_by_facet.csv")
+        control_by_facet.to_csv(by_facet_path, index=False)
+        print(f"Saved per-facet contrasts -> {by_facet_path}")
     elif pairs:
         print(f"\n(No artifact control: {control_path} not found -- see project notes on why "
               f"this matters for facet-level conditions specifically.)")
