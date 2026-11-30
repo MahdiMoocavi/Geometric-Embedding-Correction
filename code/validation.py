@@ -761,6 +761,7 @@ def run_validation(
 
     primary_rows: list[dict[str, Any]] = []
     sensitivity_target_rows: list[dict[str, Any]] = []
+    similarity_rule_rows: list[dict[str, Any]] = []
     scope_rows: list[dict[str, Any]] = []
     structure_rows: list[dict[str, Any]] = []
     holdout_rows: list[dict[str, Any]] = []
@@ -772,6 +773,24 @@ def run_validation(
     for name, vectors, source_path in models:
         methods = _all_methods(vectors, items, metadata)
         primary_rows.extend(_evaluate_primary(name, methods, targets["raw_pearson"], thresholds))
+        pair_i, pair_j = np.triu_indices(len(items), k=1)
+        dot_product = vectors @ vectors.T
+        similarity_rule_rows.append({
+            "model": name,
+            "similarity_rule": "raw_dot_product",
+            "target": "raw_pearson",
+            "pair_scope": "all_unique_pairs",
+            "embedding_norms_unit_length": bool(np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-5)),
+            **_pair_metrics(
+                targets["raw_pearson"][pair_i, pair_j],
+                dot_product[pair_i, pair_j],
+                thresholds,
+            ),
+        })
+        save_similarity_csv(
+            dot_product,
+            matrix_dir / f"{_safe_filename(name)}_raw_dot_product.csv",
+        )
         sensitivity_target_rows.extend(
             _evaluate_target_sensitivities(name, methods, targets, thresholds)
         )
@@ -810,6 +829,9 @@ def run_validation(
     pd.DataFrame(sensitivity_target_rows).to_csv(
         output_dir / "target_sensitivity_summary.csv", index=False
     )
+    pd.DataFrame(similarity_rule_rows).to_csv(
+        output_dir / "similarity_rule_sensitivity.csv", index=False
+    )
     pd.DataFrame(scope_rows).to_csv(output_dir / "method_metrics_by_scope.csv", index=False)
     pd.DataFrame(structure_rows).to_csv(output_dir / "structural_recovery.csv", index=False)
     pd.DataFrame(holdout_rows).to_csv(output_dir / "item_disjoint_validation.csv", index=False)
@@ -841,6 +863,10 @@ def run_validation(
         "response_quality": response_audit,
         "english_sample": filter_audit,
         "correlation_targets": target_info,
+        "similarity_rule_sensitivity": (
+            "Raw dot product is reported separately from the eight primary conditions; "
+            "it is a similarity rule, not an embedding correction."
+        ),
         "item_alignment": (
             "Response i1..i300 are aligned in numeric order with item_metadata.csv."
         ),
@@ -871,6 +897,7 @@ def run_validation(
         "outputs": [
             "primary_method_summary.csv",
             "target_sensitivity_summary.csv",
+            "similarity_rule_sensitivity.csv",
             "method_metrics_by_scope.csv",
             "structural_recovery.csv",
             "item_disjoint_validation.csv",
