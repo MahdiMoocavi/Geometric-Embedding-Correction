@@ -50,7 +50,7 @@ The exact operations and evaluation logic are specified in [geometric-correction
 
 - `reverse_keyed_pairs.csv` contains 696 systematically enumerated within-facet pairs: each plus-keyed item is paired with each minus-keyed item in the same facet.
 - `same_keyed_control_pairs.csv` contains 654 same-facet pairs with the same keying direction. This is included because group-centering can mechanically shift within-group similarities, independent of semantic information.
-- The content-aware script reports the reverse-keyed and same-keyed control means, along with their difference, for each condition. Interpret facet-informed results using this control rather than relying on raw negative-sign recovery alone.
+- For each condition, the content-aware script reports pair-weighted reverse-keyed and same-keyed means, their gap, and both assumed-sign rates. It also writes `comparison_summary_artifact_control_by_facet.csv`, with per-facet means, gaps, and sign rates. The equal-weight mean of facet gaps prevents uneven pair counts from giving some facets more influence, but remains a descriptive control rather than an inferential adjustment.
 
 The current implementation reports a group-size reference value of `-1/(k-1)` for a group of size `k` (for ten items, approximately -0.111). Treat this as a theoretical centering reference under the assumptions described in the code, not as a universal expected cosine similarity for arbitrary embedding data.
 
@@ -94,7 +94,7 @@ python content_aware_corrections.py --plot
 
 The foundations script creates its raw similarity heatmap by default. Use `--skip-plot` to suppress it. The two correction scripts accept `--plot` to save their comparison plots.
 
-Generated CSVs and plots are written beside the scripts in the repository directory. Existing embeddings are reused when both `embeddings.csv` and the raw similarity matrix are present; pass `--force` to recompute the embeddings.
+Generated files are written beside the scripts. Step 1 also writes `embedding_manifest.json` with the ordered item-text fingerprint, resolved model revision when available, and Python/library versions. Cached embeddings are reused only when the manifest, item order, embedding shape, and raw similarity matrix agree; older caches without a manifest are recomputed. Use `--model-revision <commit-sha>` to request a specific model snapshot, or `--force` to recompute.
 
 ## Optional empirical validation
 
@@ -113,7 +113,7 @@ Parquet input requires the optional `pyarrow` package. The script retains respon
 - One sentence-transformer model (`all-mpnet-base-v2`) and one 300-item personality inventory are currently evaluated.
 - The current headline sign-accuracy values are based on a theoretical expected sign for reverse-keyed item pairs, not empirical signs from respondents.
 - The content-aware methods depend on known Big Five domain and facet labels; they are not purely text-only corrections.
-- The nested conditions splice pairwise similarities from multiple representations. Positive semidefiniteness is not guaranteed or currently checked; inspect the matrix eigenvalues before using it with methods that require a valid Gram or correlation matrix.
+- The nested conditions splice pairwise similarities from multiple representations, so positive semidefiniteness is not guaranteed. Comparison summaries now report each matrix's minimum eigenvalue and count of materially negative eigenvalues; they do not alter the matrix. Check compatibility before using a nested matrix with a method that requires a valid Gram or correlation matrix.
 - The reported results do not yet establish generalisation to other instruments, item pools, languages, or embedding models.
 - The code documents Pearson correlations for the optional response-based validation. Polychoric correlations may be worth examining for ordinal Likert responses in a later sensitivity analysis.
 - Model selection, parameter sensitivity, and independent validation across instruments remain necessary before making broad claims about psychometric validity.
