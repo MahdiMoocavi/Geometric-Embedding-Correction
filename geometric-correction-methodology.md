@@ -6,7 +6,7 @@ This project tests whether geometric transformations of sentence embeddings impr
 
 ## 2. Item pool and representation
 
-The implementation contains 300 IPIP-NEO-300 item stems in the canonical order stored in `ITEM_STEMS` in `foundations.py`. The default encoder is Sentence Transformers' `all-mpnet-base-v2`, which returns a 768-dimensional vector for each item.
+The implementation contains 300 IPIP-NEO-300 item stems in the canonical order stored in `data/metadata/item_metadata.csv`. The default encoder is Sentence Transformers' `all-mpnet-base-v2`, which returns a 768-dimensional vector for each item.
 
 Let the embedding for item $i$ be $x_i \in \mathbb{R}^{768}$. The raw item-to-item similarity is cosine similarity:
 
@@ -65,7 +65,7 @@ The defaults are $\alpha=0.5$ and `eps_frac=0.01`. The implementation uses a num
 
 ## 4. Content-aware conditions
 
-These conditions additionally use the instrument's known domain and facet metadata in `item_metadata.csv`. The metadata contain five domain labels and 30 facet codes.
+These conditions additionally use the instrument's known domain and facet metadata in `data/metadata/item_metadata.csv`. The metadata contain five domain labels and 30 facet codes.
 
 ### 5. Domain blanket-centering
 
@@ -89,7 +89,7 @@ The three resulting similarity matrices are spliced according to the pair's doma
 
 Use the same pair-scope selection as condition 7, but build the three representations on the ZCA / full-rescale base rather than the drop-top base.
 
-The nested methods therefore produce a similarity matrix by combining entries from different representations; they are not equivalent to applying one single corrected embedding matrix to all items and then calculating cosine similarity. The pair-scope masks are symmetric, so the assembled matrix remains symmetric, but this construction does **not** guarantee positive semidefiniteness. The current scripts do not test this property. Before using a nested matrix with a downstream method that requires a positive-semidefinite Gram or correlation matrix, inspect its eigenvalues and decide whether a PSD adjustment is justified for that use case.
+The nested methods therefore produce a similarity matrix by combining entries from different representations; they are not equivalent to applying one single corrected embedding matrix to all items and then calculating cosine similarity. The pair-scope masks are symmetric, so the assembled matrix remains symmetric, but this construction does **not** guarantee positive semidefiniteness. Comparison summaries report each matrix's minimum eigenvalue and count of materially negative eigenvalues; they do not alter or project the matrix. Before using a nested matrix with a downstream method that requires a positive-semidefinite Gram or correlation matrix, decide whether a PSD adjustment is justified for that use case.
 
 ## 5. Evaluation metrics
 
@@ -105,13 +105,13 @@ The code calculates the Pearson correlation between the off-diagonal entries of 
 
 ### Same-keyed artifact control
 
-`same_keyed_control_pairs.csv` contains 654 same-facet pairs with the same keying direction. These pairs are intended to control for the mechanical effect of centering all items within a small group. The content-aware script reports their mean similarity alongside the reverse-keyed-pair mean and their difference for each condition.
+`data/metadata/same_keyed_control_pairs.csv` contains 654 same-facet pairs with the same keying direction. The content-aware script reports pair-weighted reverse-keyed and same-keyed means, their gap, and each set's assumed-sign rate. It also writes a per-facet table with counts, means, gaps, and sign rates. The equal-weight mean of those facet gaps avoids reweighting facets according to their different numbers of reverse and control pairs. These are descriptive diagnostics, not uncertainty estimates or proof that the mechanical effect has been removed.
 
-For independent, equal-variance vectors, centering a group of size $k$ gives a theoretical pairwise correlation reference of $-1/(k-1)$; for $k=10$, this is approximately $-0.111$. This is a reference under those assumptions, not a universal exact expectation for cosine similarities among the actual embeddings.
+For independent, equal-variance coordinates, centering a group of size $k$ gives a theoretical pairwise correlation reference of $-1/(k-1)$; for $k=10$, this is approximately $-0.111$. It is not a universal exact expectation for cosine similarities among the actual embeddings.
 
 ## 6. Optional response-based validation
 
-The optional empirical mode accepts a CSV or Parquet dataset containing item response columns `i1` through `i300` in exactly the canonical order used by `ITEM_STEMS`. It:
+The optional empirical mode accepts a CSV or Parquet dataset containing item response columns `i1` through `i300` in exactly the canonical row order in `data/metadata/item_metadata.csv`. It:
 
 1. Retains respondents with at least 50% non-missing item responses.
 2. Computes pairwise Pearson correlations between the 300 item-response columns.
@@ -128,7 +128,7 @@ The individual-level response data and the empirical correlation matrix are not 
 - The content-aware methods use known domain and facet labels as part of the correction. They are not unsupervised or purely text-only transformations.
 - The current sign-accuracy evaluation uses a theoretical expected sign. Some reverse-keyed pairs may not be negatively correlated in actual responses because of item wording, response styles, or other substantive factors.
 - A high negative-sign recovery rate on the predefined pair set does not establish recovery of the full psychometric structure.
-- The nested conditions splice pairwise similarities from multiple representations. Positive semidefiniteness is not guaranteed and is not currently checked; this matters for downstream algorithms that require a valid Gram or correlation matrix.
+- The nested conditions splice pairwise similarities from multiple representations, so positive semidefiniteness is not guaranteed. The scripts report eigenvalue diagnostics but do not project the matrix; this matters for downstream algorithms that require a valid Gram or correlation matrix.
 - The current files do not provide cross-validation across independent item pools, embedding models, or samples.
 - The optional empirical stage is therefore important before treating the correction as a validated psychometric procedure.
 
@@ -138,9 +138,9 @@ From the repository directory:
 
 ```bash
 pip install -r requirements.txt
-python foundations.py --mode embeddings
-python content_blind_corrections.py --plot
-python content_aware_corrections.py --plot
+python code/foundations.py --mode embeddings
+python code/content_blind_corrections.py --plot
+python code/content_aware_corrections.py --plot
 ```
 
-The foundations script generates the embeddings and raw baseline. The two correction scripts reuse the saved embeddings and produce their respective comparison tables. The scripts write generated files next to the source files. See the README for the optional empirical-validation command and package requirements.
+The foundations script generates the embeddings and raw baseline, and writes a `data/derived/embedding_manifest.json` containing the ordered item-text fingerprint, resolved model revision when available, and Python/library versions. The correction scripts validate cached item order before evaluating pairs and write their generated matrices and comparison summaries under `data/derived/`. Caches without a matching manifest are recomputed by the embedding step. See the README for optional embedding model-revision options and the separate empirical-validation command.
