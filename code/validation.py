@@ -54,10 +54,13 @@ ENGLISH_LANGUAGE_VALUES = {
     "english-new-zealand", "english-ireland",
 }
 COUNTRY_ALIASES = {
-    "United States": {"usa", "us", "united states", "united states of america"},
+    "United States": {
+        "usa", "us", "united states", "united states of america", "united states america",
+    },
     "United Kingdom": {
-        "uk", "gb", "gbr", "united kingdom", "great britain", "england",
-        "scotland", "wales", "northern ireland",
+        "uk", "gb", "gbr", "united kingdom", "great britain",
+        "united kingdom of great britain and northern ireland",
+        "england", "scotland", "wales", "northern ireland",
     },
     "Canada": {"canada"},
     "Australia": {"australia"},
@@ -152,7 +155,7 @@ def _read_dataset(
     if missing:
         raise ValueError(f"Response data is missing item columns, including {missing[:5]}.")
 
-    language, _ = _choose_language_column(columns, language_column)
+    language, language_source = _choose_language_column(columns, language_column)
     country = _find_column(columns, country_column)
     generic_language_present = any(_normalise_field(name) == "language" for name in columns)
     if language is None and country is None:
@@ -172,7 +175,7 @@ def _read_dataset(
                 f"{int(missing_language.sum())} rows lack {language!r}, and no country "
                 "column is available for the required fallback."
             )
-    return frame, country, language, generic_language_present
+    return frame, country, language, generic_language_present, language_source
 
 
 def _check_responses(frame: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray, dict[str, int]]:
@@ -729,7 +732,7 @@ def run_validation(
     if len(items) != 300:
         raise ValueError(f"Expected 300 item metadata rows; found {len(items)}.")
 
-    frame, country, language, generic_language_present = _read_dataset(
+    frame, country, language, generic_language_present, language_source = _read_dataset(
         input_path, country_column, language_column
     )
     numeric, valid_responses, response_audit = _check_responses(frame)
@@ -850,6 +853,7 @@ def run_validation(
         ),
         "country_column_used": country,
         "primary_language_column_used": language,
+        "primary_language_column_source": language_source or "not available; country fallback used",
         "filter_rule": (
             "A nonblank primary-language value must be English. Missing or unavailable "
             "language uses the allowlisted country proxy."
