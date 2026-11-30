@@ -3,6 +3,5 @@ pandas>=1.5
 numpy>=1.23
 matplotlib>=3.6
 
-# Only needed for `code/foundations.py --mode empirical` when the response
-# data is Parquet. Not needed for CSV input or embedding corrections.
+# Needed for Parquet input in code/foundations.py and code/validation.py.
 # pyarrow>=10.0

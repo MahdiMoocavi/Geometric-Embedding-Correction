@@ -58,7 +58,7 @@ The current implementation reports a group-size reference value of `-1/(k-1)` fo
 
 | Location | Contents |
 |---|---|
-| `code/` | The three current pipeline scripts. A dedicated out-of-sample validation runner is a separate next implementation step. |
+| `code/` | The three pipeline scripts plus `validation.py`, which currently performs a response-schema preflight only. The out-of-sample metrics runner remains a later step. |
 | `data/metadata/` | Item metadata, reverse-keyed evaluation pairs, and same-keyed control pairs. |
 | `data/raw/` | The IPIP-300 response dataset and its source card. |
 | `data/derived/` | Local embeddings, similarity matrices, empirical correlations, manifests, plots, and comparison tables. Generated files are ignored by Git. |
@@ -88,6 +88,9 @@ python code/content_blind_corrections.py --plot
 
 # Step 3: evaluate all eight conditions and the same-keyed artifact control
 python code/content_aware_corrections.py --plot
+
+# Optional: audit response-dataset columns before empirical processing
+python code/validation.py --input data/raw/IPIP300-SCORES.parquet
 ```
 
 The foundations script creates its raw similarity heatmap by default. Use `--skip-plot` to suppress it. The two correction scripts accept `--plot` to save their comparison plots. Plots are written under `data/derived/`.
@@ -95,6 +98,8 @@ The foundations script creates its raw similarity heatmap by default. Use `--ski
 Generated files are written under `data/derived/`, separate from code and input data. Step 1 also writes `data/derived/embedding_manifest.json` with the ordered item-text fingerprint, resolved model revision when available, and Python/library versions. Cached embeddings are reused only when the manifest, item order, embedding shape, and raw similarity matrix agree; older caches without a manifest are recomputed. Use `--model-revision <commit-sha>` to request a specific model snapshot, or `--force` to recompute.
 
 ## Optional empirical validation
+
+Before processing response data, run `code/validation.py` to check the file schema. This preflight does not verify item-to-text mapping, response coding, consent, or use terms.
 
 The empirical mode computes a Pearson item-response correlation matrix from a CSV or Parquet dataset containing columns `i1` through `i300`:
 
