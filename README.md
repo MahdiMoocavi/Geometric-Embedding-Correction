@@ -37,7 +37,7 @@ This first run compares the embedding similarities with the observed item-respon
 
 The run used `all-mpnet-base-v2` (768 dimensions) on all 300 items and evaluated 44,850 unique item pairs. The generated embeddings have unit-length norms, so raw dot product and cosine results are effectively identical.
 
-| Condition | Uses domain/facet labels? | Pair Pearson r | Pair Spearman ρ | MAE | Sign accuracy at empirical |r| > 0.10 | Balanced sign accuracy |
+| Condition | Uses domain/facet labels? | Pair Pearson r | Pair Spearman ρ | MAE | Sign accuracy (abs empirical r > 0.10) | Balanced sign accuracy |
 |---|---:|---:|---:|---:|---:|---:|
 | Raw cosine / dot product | No | 0.1686 | 0.1127 | 0.2265 | 62.8% | 50.0% |
 | Mean-centered | No | **0.2233** | **0.1631** | 0.1448 | 56.5% | **56.4%** |
