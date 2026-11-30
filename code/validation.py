@@ -134,7 +134,7 @@ def _choose_language_column(
 
 def _read_dataset(
     path: Path, country_column: str, language_column: str | None
-) -> tuple[pd.DataFrame, str | None, str | None, bool]:
+) -> tuple[pd.DataFrame, str | None, str | None, bool, str | None]:
     if not path.is_file():
         raise FileNotFoundError(f"Response dataset not found: {path}")
     if path.suffix.casefold() == ".parquet":
@@ -587,10 +587,10 @@ def _fit_fold_methods(
     _, test_facet = _fit_group_center(train, test, train_items, test_items, facet_of)
     result["6_facet_centered"] = cosine_similarity_matrix(test_facet)
 
-    train_domain_abtt, test_domain_abtt = _fit_group_center(
+    _, test_domain_abtt = _fit_group_center(
         train_abtt, test_abtt, train_items, test_items, domain_of
     )
-    train_facet_abtt, test_facet_abtt = _fit_group_center(
+    _, test_facet_abtt = _fit_group_center(
         train_abtt, test_abtt, train_items, test_items, facet_of
     )
     result["7_nested_drop_top"] = splice_by_scope(
@@ -602,10 +602,10 @@ def _fit_fold_methods(
         facet_of,
     )
 
-    train_domain_zca, test_domain_zca = _fit_group_center(
+    _, test_domain_zca = _fit_group_center(
         train_zca, test_zca, train_items, test_items, domain_of
     )
-    train_facet_zca, test_facet_zca = _fit_group_center(
+    _, test_facet_zca = _fit_group_center(
         train_zca, test_zca, train_items, test_items, facet_of
     )
     result["8_nested_zca"] = splice_by_scope(
