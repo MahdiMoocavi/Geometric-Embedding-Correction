@@ -141,8 +141,9 @@ If an explicitly documented primary-language field exists, select it with `--lan
 - [x] Systematic 696-pair reverse-keyed evaluation set
 - [x] 654-pair same-keyed artifact-control set
 - [x] Eight-condition embedding-only comparison
-- [x] Empirical item-pair metrics and structural recovery against response-derived correlations
-- [x] Country/language inclusion audit and correction-parameter sensitivity runner
+- [x] Empirical validation script for sign, magnitude, ranking, and structural recovery
+- [x] English-language/country inclusion audit and correction-parameter sensitivity runner
+- [ ] Run the response-based validation on the current dataset and embeddings
 - [ ] Run the analysis across multiple embedding models
 - [ ] Independent validation on additional item pools
 - [ ] Full research report
