@@ -3,5 +3,5 @@ pandas>=1.5
 numpy>=1.23
 matplotlib>=3.6
 
-# Needed for Parquet input in code/foundations.py and code/validation.py.
-# pyarrow>=10.0
+# Needed for the repository's Parquet response dataset.
+pyarrow>=10.0

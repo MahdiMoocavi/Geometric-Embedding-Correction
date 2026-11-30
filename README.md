@@ -27,7 +27,7 @@ The repository's current code documentation reports the following results on a s
 
 These are the results recorded in the project's source-code documentation; they have not been independently re-run as part of this repository review. The strongest reported sign-recovery result is the nested full-rescale condition. It should not be described as universally best on every metric: for example, domain-centering has a higher reported correlation with the raw similarity structure (0.70), but lower sign-accuracy (42.8%).
 
-**Critical qualification:** this is still an embedding-only evaluation against a theoretical expectation. It does not establish that corrected similarities match real item-response correlations. Validation against response-derived correlations remains a separate, unfinished stage.
+**Critical qualification:** the results in this table remain the earlier embedding-only comparison against a theoretical expectation. They have not been replaced by response-based results. Run the empirical validation workflow below before making claims about how well the methods recover observed item-response relationships.
 
 ## Why there are two method families
 
@@ -58,7 +58,7 @@ The current implementation reports a group-size reference value of `-1/(k-1)` fo
 
 | Location | Contents |
 |---|---|
-| `code/` | The three pipeline scripts plus `validation.py`, which currently performs a response-schema preflight only. The out-of-sample metrics runner remains a later step. |
+| `code/` | Embedding, correction, and empirical validation scripts. |
 | `data/metadata/` | Item metadata, reverse-keyed evaluation pairs, and same-keyed control pairs. |
 | `data/raw/` | The IPIP-300 response dataset and its source card. |
 | `data/derived/` | Local embeddings, similarity matrices, empirical correlations, manifests, plots, and comparison tables. Generated files are ignored by Git. |
@@ -89,37 +89,49 @@ python code/content_blind_corrections.py --plot
 # Step 3: evaluate all eight conditions and the same-keyed artifact control
 python code/content_aware_corrections.py --plot
 
-# Optional: audit response-dataset columns before empirical processing
-python code/validation.py --input data/raw/IPIP300-SCORES.parquet
+# Step 4: compare embedding similarities with empirical item relationships
+python code/validation.py
 ```
 
 The foundations script creates its raw similarity heatmap by default. Use `--skip-plot` to suppress it. The two correction scripts accept `--plot` to save their comparison plots. Plots are written under `data/derived/`.
 
 Generated files are written under `data/derived/`, separate from code and input data. Step 1 also writes `data/derived/embedding_manifest.json` with the ordered item-text fingerprint, resolved model revision when available, and Python/library versions. Cached embeddings are reused only when the manifest, item order, embedding shape, and raw similarity matrix agree; older caches without a manifest are recomputed. Use `--model-revision <commit-sha>` to request a specific model snapshot, or `--force` to recompute.
 
-## Optional empirical validation
+## Empirical validation
 
-Before processing response data, run `code/validation.py` to check the file schema. This preflight does not verify item-to-text mapping, response coding, consent, or use terms.
-
-The empirical mode computes a Pearson item-response correlation matrix from a CSV or Parquet dataset containing columns `i1` through `i300`:
+Run the full response-based comparison from the repository root:
 
 ```bash
-python code/foundations.py --mode empirical --input data/raw/IPIP300-SCORES.parquet
+python code/validation.py
 ```
 
-Parquet input requires the optional `pyarrow` package. The script retains respondents with at least 50% non-missing item responses, then computes pairwise Pearson correlations. It writes `data/derived/empirical_correlation_matrix.csv`. Re-run the two correction scripts after that file is present; they will add comparisons against the empirical pairwise signs.
+By default, the script reads `data/raw/IPIP300-SCORES.parquet` and `data/derived/embeddings.csv`, and writes aggregate outputs under `data/derived/validation/`. Parquet input requires `pyarrow`. The script checks the 300 response columns and keeps only complete rows with integer item responses from 1 through 5.
 
-**Item order is essential.** The response columns `i1`–`i300` must correspond exactly to the canonical row order in `data/metadata/item_metadata.csv`. Do not alphabetically sort the column names. The repository includes `data/raw/IPIP300-SCORES.parquet`; its dataset card and source links are preserved in `data/raw/README.md`.
+The current dataset has no primary-language field. The script uses a primary/first/native-language field when one is present or explicitly supplied with `--language-column`; rows with a missing language value fall back to the country rule. When language information is unavailable, it uses the documented six-country allowlist in the script and writes aggregate counts for every observed country value. This country rule is a proxy for primary language, not a direct measure.
+
+The primary empirical target is the Pearson correlation matrix of the raw `i1`–`i300` responses. The script also creates Spearman and reverse-keyed sensitivity matrices; keyed items use `6 - response`. It ignores the dataset's appended domain and facet score columns because the upstream preparation notebook appears to pass every item as non-reversed when those columns are calculated.
+
+Outputs include sign accuracy at several empirical-correlation thresholds, magnitude errors, pairwise Pearson and Spearman association, ranking, structural recovery summaries, and five-fold item-disjoint calibration. Structural methods that use domain/facet labels are marked in the output. Calibration folds hold out whole items: both endpoints of each test pair are excluded from coefficient fitting, and cross-fold pairs are omitted. The correction methods are still computed using all item embeddings, so this evaluates held-out-item pair prediction rather than a transform trained on a separate item pool. The affine calibration is a supervised prediction baseline, not a learned embedding transform.
+
+Pass multiple precomputed embedding files to compare models:
+
+```bash
+python code/validation.py --embedding mpnet=data/derived/embeddings.csv --embedding other=data/derived/embeddings_other.csv
+```
+
+If an explicitly documented primary-language field exists, select it with `--language-column field_name`. Use `--no-parameter-sensitivity` only when a faster run is needed; the default run includes ABTT component-count and ZCA alpha sensitivity conditions.
+
+**Item order is essential.** Response column `i1` must correspond to the first item row in `data/metadata/item_metadata.csv`, through `i300` for the last row. Do not alphabetically sort the item columns. The dataset card and source links are preserved in `data/raw/README.md`.
 
 ## Scope and limitations
 
 - One sentence-transformer model (`all-mpnet-base-v2`) and one 300-item personality inventory are currently evaluated.
-- The current headline sign-accuracy values are based on a theoretical expected sign for reverse-keyed item pairs, not empirical signs from respondents.
+- The correction scripts retain targeted reverse-keyed-pair summaries; use `validation.py` for the full empirical item-pair comparison.
 - The content-aware methods depend on known Big Five domain and facet labels; they are not purely text-only corrections.
 - The nested conditions splice pairwise similarities from multiple representations, so positive semidefiniteness is not guaranteed. Comparison summaries now report each matrix's minimum eigenvalue and count of materially negative eigenvalues; they do not alter the matrix. Check compatibility before using a nested matrix with a method that requires a valid Gram or correlation matrix.
 - The reported results do not yet establish generalisation to other instruments, item pools, languages, or embedding models.
-- The code documents Pearson correlations for the optional response-based validation. Polychoric correlations may be worth examining for ordinal Likert responses in a later sensitivity analysis.
-- Model selection, parameter sensitivity, and independent validation across instruments remain necessary before making broad claims about psychometric validity.
+- The validation script reports Pearson as the primary five-point response target and Spearman as an ordinal sensitivity analysis. Polychoric correlation remains a possible later sensitivity analysis.
+- The default validation run includes correction-parameter sensitivity and can compare multiple embedding models when their embedding files are supplied. Independent validation on additional item pools remains necessary before making broad claims about psychometric validity.
 
 ## Status
 
@@ -129,7 +141,9 @@ Parquet input requires the optional `pyarrow` package. The script retains respon
 - [x] Systematic 696-pair reverse-keyed evaluation set
 - [x] 654-pair same-keyed artifact-control set
 - [x] Eight-condition embedding-only comparison
-- [ ] Empirical validation against response-derived item correlations
-- [ ] Sensitivity analysis across embedding models and correction parameters
+- [x] Empirical validation script for sign, magnitude, ranking, and structural recovery
+- [x] English-language/country inclusion audit and correction-parameter sensitivity runner
+- [ ] Run the response-based validation on the current dataset and embeddings
+- [ ] Run the analysis across multiple embedding models
 - [ ] Independent validation on additional item pools
 - [ ] Full research report
