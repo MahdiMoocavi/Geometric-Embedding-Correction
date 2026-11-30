@@ -69,6 +69,8 @@ import pandas as pd
 
 from foundations import (
     load_embeddings,
+    load_item_pool,
+    validate_pair_items,
     load_reverse_keyed_pairs,
     load_empirical_correlation_matrix,
     build_empirical_sign_lookup,
@@ -139,7 +141,10 @@ def run(
               f"(pre-registered: {PREREGISTERED_DROP_TOP_M}, {PREREGISTERED_ZCA_ALPHA}). "
               f"Treat this run as an exploratory sensitivity check, NOT the headline result. ***\n")
 
-    items, embeddings = load_embeddings(os.path.join(base_dir, "embeddings.csv"))
+    expected_items = load_item_pool(os.path.join(base_dir, "item_metadata.csv"))
+    items, embeddings = load_embeddings(
+        os.path.join(base_dir, "embeddings.csv"), expected_items=expected_items
+    )
     print(f"Loaded {len(items)} items x {embeddings.shape[1]} dims\n")
 
     similarities = compute_content_blind_similarities(
@@ -152,6 +157,7 @@ def run(
     pairs = []
     if os.path.exists(pairs_path):
         pairs = load_reverse_keyed_pairs(pairs_path)
+        validate_pair_items(pairs, items, "reverse_keyed_pairs.csv")
         print(f"\nLoaded {len(pairs)} reverse-keyed pairs from {pairs_path}")
     else:
         print(f"\nNo pairs file at {pairs_path} -- skipping sign-accuracy.")
