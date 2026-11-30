@@ -52,7 +52,7 @@ The primary table is primary_method_summary.csv. It contains only the raw-Pearso
 
 ## First descriptive results
 
-A previous validation run used the prepared response file, all-mpnet-base-v2, and the same primary target and eight matrix definitions. It included 125,463 respondents from 145,388 complete-response rows and compared 44,850 unique item pairs. These are descriptive estimates for one sample and one model.
+A previous validation run used the prepared response file, all-mpnet-base-v2, and the same primary target and eight matrix definitions. The file had no primary-language field, so the country proxy was used for all inclusion decisions: 125,463 of 145,388 complete-response rows were retained and 19,925 excluded. The run compared 44,850 unique item pairs. These are descriptive estimates for one sample and one model.
 
 | Method | Pair Pearson r | Pair Spearman rho | MAE | Sign accuracy (|r| > .10) | Balanced sign accuracy |
 |---|---:|---:|---:|---:|---:|
@@ -99,7 +99,7 @@ Pair entries share items, so they are dependent. The current outputs are point e
 | code/content_blind_corrections.py | Methods 1–4, using embedding geometry. |
 | code/content_aware_corrections.py | Methods 5–8, using domain/facet labels. |
 | code/validation.py | Sample filter, empirical target, all metrics and reports. |
-| data/metadata/ | Item labels, keying, and pair metadata. |
+| data/metadata/ | Item text, domain, facet, and keying labels. Legacy pair lists are not used by the primary pipeline. |
 | data/raw/ | Response input and its source card; large or restricted files may remain local. |
 | data/derived/ | Generated embeddings, correlations, matrices, audits, and reports. |
 | geometric-correction-methodology.md | Compact method and evaluation specification. |
