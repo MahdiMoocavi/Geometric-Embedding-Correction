@@ -111,7 +111,7 @@ The current dataset has no primary-language field. The script uses a primary/fir
 
 The primary empirical target is the Pearson correlation matrix of the raw `i1`–`i300` responses. The script also creates Spearman and reverse-keyed sensitivity matrices; keyed items use `6 - response`. It ignores the dataset's appended domain and facet score columns because the upstream preparation notebook appears to pass every item as non-reversed when those columns are calculated.
 
-Outputs include sign accuracy at several empirical-correlation thresholds, magnitude errors, pairwise Pearson and Spearman association, ranking, structural recovery summaries, and five-fold held-out-pair calibration. Structural methods that use domain/facet labels are marked in the output. The calibration is an affine prediction baseline, not a learned embedding transform; held-out pairs share items.
+Outputs include sign accuracy at several empirical-correlation thresholds, magnitude errors, pairwise Pearson and Spearman association, ranking, structural recovery summaries, and five-fold item-disjoint calibration. Structural methods that use domain/facet labels are marked in the output. Calibration folds hold out whole items: both endpoints of each test pair are excluded from coefficient fitting, and cross-fold pairs are omitted. The correction methods are still computed using all item embeddings, so this evaluates held-out-item pair prediction rather than a transform trained on a separate item pool. The affine calibration is a supervised prediction baseline, not a learned embedding transform.
 
 Pass multiple precomputed embedding files to compare models:
 
