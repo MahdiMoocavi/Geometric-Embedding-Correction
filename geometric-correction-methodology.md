@@ -8,11 +8,11 @@ This project tests whether geometric transformations of sentence embeddings impr
 
 The implementation contains 300 IPIP-NEO-300 item stems in the canonical order stored in `ITEM_STEMS` in `foundations.py`. The default encoder is Sentence Transformers' `all-mpnet-base-v2`, which returns a 768-dimensional vector for each item.
 
-Let (x_i \in \mathbb{R}^{768}) denote the embedding for item (i). The raw item-to-item similarity is cosine similarity:
+Let the embedding for item $i$ be $x_i \in \mathbb{R}^{768}$. The raw item-to-item similarity is cosine similarity:
 
-\[
-s_{ij}=\frac{x_i^\top x_j}{\|x_i\|\,\|x_j\|}.
-\]
+$$
+s_{ij}=\frac{x_i^\top x_j}{\lVert x_i\rVert_2\,\lVert x_j\rVert_2}.
+$$
 
 The project evaluates 696 within-facet pairs formed by pairing each plus-keyed item with each minus-keyed item in the same facet. The working theoretical expectation is that such reverse-keyed pairs should have negative similarity. The evaluation does not assume that this theoretical expectation is always correct in observed responses; the optional empirical stage is intended to test that distinction.
 
@@ -22,15 +22,15 @@ The first four conditions use only the embedding matrix and do not use item-doma
 
 ### 1. Raw baseline
 
-Use the original embeddings (x_i) without transformation.
+Use the original embeddings $x_i$ without transformation.
 
 ### 2. Global mean-centering
 
-Calculate the global item-embedding mean (\bar{x}), then:
+Calculate the global item-embedding mean $\bar{x}$, then:
 
-\[
+$$
 \delta_i=x_i-\bar{x}.
-\]
+$$
 
 The cosine similarity matrix is calculated from the centred vectors.
 
@@ -38,29 +38,30 @@ The cosine similarity matrix is calculated from the centred vectors.
 
 Compute the covariance matrix of the centred embeddings and its eigendecomposition:
 
-\[
+$$
 C=\frac{1}{n-1}\Delta^\top\Delta=V\Lambda V^\top.
-\]
+$$
 
-Remove the first (m) principal-component directions:
+Remove the first $m$ principal-component directions:
 
-\[
-g_i^{DT}=\delta_i-\sum_{\ell=1}^{m}(\delta_i^\top v_\ell)v_\ell.
-\]
+$$
+g_i^{\mathrm{DT}}=\delta_i-\sum_{\ell=1}^{m}(\delta_i^\top v_\ell)v_\ell.
+$$
 
-The implementation defaults to (m=1). The code comments recommend choosing (m) from the eigenvalue spectrum before inspecting evaluation scores rather than tuning it to maximize sign-accuracy on the same pair set.
+The implementation defaults to $m=1$. The code comments recommend choosing $m$ from the eigenvalue spectrum before inspecting evaluation scores rather than tuning it to maximize sign-accuracy on the same pair set.
 
 ### 4. ZCA / full-rescale
 
 The implementation applies regularized variance rescaling in the PCA basis:
 
-\[
-g_i^{FR}=\sum_{\ell}
+$$
+g_i^{\mathrm{FR}}=\sum_{\ell=1}^{d}
 \frac{\delta_i^\top v_\ell}{(\lambda_\ell+\epsilon)^{\alpha/2}}v_\ell,
-\qquad \epsilon=\text{eps\_frac}\times\lambda_1.
-\]
+\qquad
+\epsilon=\mathrm{eps\_frac}\,\lambda_1.
+$$
 
-Defaults are (\alpha=0.5) and `eps_frac=0.01). The implementation uses a numerical floor for very small denominators. (\alpha=1) corresponds to full ZCA whitening under this parameterisation; the default is partial rescaling.
+The defaults are $\alpha=0.5$ and `eps_frac=0.01`. The implementation uses a numerical floor for very small denominators. Setting $\alpha=1$ corresponds to full ZCA whitening under this parameterization; the default is partial rescaling.
 
 ## 4. Content-aware conditions
 
@@ -106,7 +107,7 @@ The code calculates the Pearson correlation between the off-diagonal entries of 
 
 `same_keyed_control_pairs.csv` contains 654 same-facet pairs with the same keying direction. These pairs are intended to control for the mechanical effect of centering all items within a small group. The content-aware script reports their mean similarity alongside the reverse-keyed-pair mean and their difference for each condition.
 
-The code includes the reference value (-1/(k-1)) for a group of (k) items (approximately -0.111 for (k=10)). This is a theoretical group-centering reference under the assumptions described in the code comments. It should not be treated as a universal exact expectation for observed cosine similarities.
+For independent, equal-variance vectors, centering a group of size $k$ gives a theoretical pairwise correlation reference of $-1/(k-1)$; for $k=10$, this is approximately $-0.111$. This is a reference under those assumptions, not a universal exact expectation for cosine similarities among the actual embeddings.
 
 ## 6. Optional response-based validation
 
