@@ -1,15 +1,6 @@
 name: IPIP empirical validation
 
 on:
-  push:
-    branches:
-      - codex/fix-language-fallback-audit
-    paths:
-      - ".github/workflows/empirical-validation.yml"
-      - "code/**"
-      - "data/metadata/**"
-      - "data/raw/IPIP300-SCORES.parquet"
-      - "requirements.txt"
   pull_request:
     branches:
       - main
