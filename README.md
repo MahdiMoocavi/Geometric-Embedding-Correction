@@ -50,24 +50,6 @@ For every method, the script compares its upper-triangle similarities with the c
 
 The primary table is primary_method_summary.csv. It contains only the raw-Pearson target and the eight primary methods. This keeps the main answer easy to find. Other targets and checks are in separately named files.
 
-## First descriptive results
-
-A completed run of the refactored pipeline used the prepared response file, all-mpnet-base-v2, and the same primary target and eight matrix definitions. The file had no primary-language field, so the country proxy was used for all inclusion decisions: 125,463 of 145,388 complete-response rows were retained and 19,925 excluded. The run compared 44,850 unique item pairs. These are descriptive estimates for one sample and one model. [See the GitHub Actions run and its downloadable outputs](https://github.com/MahdiMoocavi/Geometric-Embedding-Correction/actions/runs/46509366871).
-
-| Method | Pair Pearson r | Pair Spearman rho | MAE | Sign accuracy (|r| > .10) | Balanced sign accuracy |
-|---|---:|---:|---:|---:|---:|
-| Raw cosine | 0.1686 | 0.1127 | 0.2265 | 62.8% | 50.0% |
-| Mean-centered | **0.2233** | **0.1631** | 0.1448 | 56.5% | **56.4%** |
-| Drop-top PC | 0.1874 | 0.1215 | 0.1441 | 54.2% | 54.1% |
-| ZCA, alpha 0.5 | 0.2100 | 0.1339 | **0.1270** | 54.4% | 55.2% |
-| Domain-centered | 0.0530 | -0.0080 | 0.1547 | 48.0% | 48.4% |
-| Facet-centered | -0.0252 | -0.0275 | 0.1564 | 48.1% | 48.6% |
-| Nested drop-top | -0.0355 | -0.0460 | 0.1595 | 45.6% | 47.2% |
-| Nested ZCA | -0.0747 | -0.0704 | 0.1388 | 44.7% | 47.6% |
-
-The sign threshold covered 48.4% of pairs. Raw cosine's 62.8% ordinary sign accuracy fell to 50.0% when positive and negative signs were balanced. Mean-centering had the best pair association and ranking; ZCA had the lowest magnitude error. No method led on every measure, and the metadata-informed methods did not improve the all-pair comparison in this run.
-
-The current item-held-out output fits each correction using only the training items, then scores pairs whose two items are held out. It is different from the earlier affine-calibration check; use item_disjoint_validation.csv from the linked run for the current held-out results, not the old calibration numbers.
 
 ## Scoring and response processing
 
