@@ -1,146 +1,100 @@
-# Geometric correction of sentence embeddings: methodology
+# Empirical validation of geometric corrections
 
 ## 1. Research question
 
-This project tests whether geometric transformations of sentence embeddings improve the recovery of expected negative relationships between reverse-keyed personality items. The item text is embedded without participant response data. The current evaluation is therefore an embedding-space proxy; it is not, by itself, evidence that the corrected matrix reproduces empirical psychometric relationships.
+Do transformations of sentence embeddings improve recovery of relationships observed between IPIP-NEO-300 items in respondent data?
 
-## 2. Item pool and representation
+The primary comparison uses one empirical target for every method: the Pearson correlation between each pair of raw item responses in the filtered sample. Reverse-keying theory is not treated as ground truth.
 
-The implementation contains 300 IPIP-NEO-300 item stems in the canonical order stored in `data/metadata/item_metadata.csv`. The default encoder is Sentence Transformers' `all-mpnet-base-v2`, which returns a 768-dimensional vector for each item.
+## 2. Items and embeddings
 
-Let the embedding for item $i$ be $x_i \in \mathbb{R}^{768}$. The raw item-to-item similarity is cosine similarity:
+The 300 item texts and their domain, facet, and keying labels are stored in data/metadata/item_metadata.csv. The order in that file defines the alignment: response column i1 corresponds to row 1, through i300 and row 300.
 
-$$
-s_{ij}=\frac{x_i^\top x_j}{\lVert x_i\rVert_2\,\lVert x_j\rVert_2}.
-$$
+The default model is all-mpnet-base-v2. Its vectors are cached with a manifest containing the ordered item-text fingerprint, model revision when available, dimensions, and package versions. Cosine similarity is calculated after normalizing each vector.
 
-The project evaluates 696 within-facet pairs formed by pairing each plus-keyed item with each minus-keyed item in the same facet. The working theoretical expectation is that such reverse-keyed pairs should have negative similarity. The evaluation does not assume that this theoretical expectation is always correct in observed responses; the optional empirical stage is intended to test that distinction.
+For item vectors xᵢ and xⱼ, the raw baseline is:
 
-## 3. Content-blind conditions
+sᵢⱼ = (xᵢ · xⱼ) / (||xᵢ|| ||xⱼ||)
 
-The first four conditions use only the embedding matrix and do not use item-domain or facet labels.
+Raw dot product is retained as a separate baseline check because it is sensitive to vector length. It is not one of the seven corrections.
 
-### 1. Raw baseline
+## 3. Response sample and empirical target
 
-Use the original embeddings $x_i$ without transformation.
+The response input must contain i1 through i300. The script keeps rows with complete integer answers from 1 through 5 for every item. It does not use appended domain or facet score columns.
 
-### 2. Global mean-centering
+The English-sample rule is:
 
-Calculate the global item-embedding mean $\bar{x}$, then:
+1. If a primary-language field is available, a nonblank value must identify English.
+2. If primary language is blank or unavailable, use country as a proxy. The current allowlist is the United States, United Kingdom, Canada, Australia, New Zealand, and Ireland.
+3. A generic field named language is not assumed to mean primary language unless selected explicitly.
 
-$$
-\delta_i=x_i-\bar{x}.
-$$
+Country and language inclusion counts are saved as aggregate audits. The country fallback is only a proxy for language and should be described that way.
 
-The cosine similarity matrix is calculated from the centred vectors.
+For included respondents, the ground-truth matrix R is the Pearson correlation matrix across raw answers:
 
-### 3. Drop-top / all-but-the-top
+Rᵢⱼ = corr(y₁ᵢ, ..., yₙᵢ ; y₁ⱼ, ..., yₙⱼ)
 
-Compute the covariance matrix of the centred embeddings and its eigendecomposition:
+No reverse-key multiplier, sign weight, or item weight is applied to this primary target. The alternative keyed target recodes each minus-keyed response as 6 − response; it is reported separately as a sensitivity analysis. Raw and keyed Spearman matrices are also secondary targets.
 
-$$
-C=\frac{1}{n-1}\Delta^\top\Delta=V\Lambda V^\top.
-$$
+## 4. Eight primary similarity conditions
 
-Remove the first $m$ principal-component directions:
+Methods 1–4 use embedding geometry only. Methods 5–8 also use known domain or facet labels.
 
-$$
-g_i^{\mathrm{DT}}=\delta_i-\sum_{\ell=1}^{m}(\delta_i^\top v_\ell)v_\ell.
-$$
+| ID | Condition | Operation |
+|---|---|---|
+| 1 | Raw cosine | Cosine between the original vectors. |
+| 2 | Mean-centered | Subtract the grand mean vector, then calculate cosine. |
+| 3 | Drop-top PC | Mean-center, remove the leading principal component, then calculate cosine. Default component count: 1. |
+| 4 | ZCA, alpha 0.5 | Mean-center and rescale PCA directions: Xc U diag((λ + ε)^(-α/2)) Uᵀ, with α = 0.5 and ε = 0.01 λmax. |
+| 5 | Domain-centered | Subtract each item's domain mean from its embedding, then calculate cosine. |
+| 6 | Facet-centered | Subtract each item's facet mean, then calculate cosine. |
+| 7 | Nested drop-top | Use drop-top similarities between domains, domain-centered similarities within a domain, and facet-centered similarities within a facet. Group-centering is applied after drop-top. |
+| 8 | Nested ZCA | Use the same pair-scope rule as method 7, with ZCA as the base representation. |
 
-The implementation defaults to $m=1$. The code comments recommend choosing $m$ from the eigenvalue spectrum before inspecting evaluation scores rather than tuning it to maximize sign-accuracy on the same pair set.
+In nested methods, the output is assembled pair by pair. Because different pairs may come from different matrices, a nested output is not guaranteed to be positive semidefinite.
 
-### 4. ZCA / full-rescale
+Methods 5–8 use labels to construct the similarity representation. Their primary evaluation is against observed item-response correlations, but they are not text-only methods. Structural AUC against the same domain/facet labels is label-informed and should be treated as descriptive.
 
-The implementation applies regularized variance rescaling in the PCA basis:
+## 5. Primary metrics
 
-$$
-g_i^{\mathrm{FR}}=\sum_{\ell=1}^{d}
-\frac{\delta_i^\top v_\ell}{(\lambda_\ell+\epsilon)^{\alpha/2}}v_\ell,
-\qquad
-\epsilon=\mathrm{eps\_frac}\,\lambda_1.
-$$
+The script extracts the upper triangle of each matrix, excluding the diagonal. With 300 items, this gives 44,850 unique item pairs.
 
-The defaults are $\alpha=0.5$ and `eps_frac=0.01`. The implementation uses a numerical floor for very small denominators. Setting $\alpha=1$ corresponds to full ZCA whitening under this parameterization; the default is partial rescaling.
+Each method is compared to the same raw-Pearson target using:
 
-## 4. Content-aware conditions
+- **Pair Pearson r:** association between predicted similarities and empirical correlations.
+- **Pair Spearman rho:** agreement in item-pair ranking.
+- **MAE and RMSE:** difference in magnitude on the similarity and correlation scales.
+- **Sign accuracy:** agreement of positive/negative signs for pairs above |Rᵢⱼ| > 0.10 by default.
+- **Balanced sign accuracy:** mean of positive-sign recall and negative-sign recall.
+- **Sign coverage:** share of all pairs above the threshold.
 
-These conditions additionally use the instrument's known domain and facet metadata in `data/metadata/item_metadata.csv`. The metadata contain five domain labels and 30 facet codes.
+These are different views of performance. No one metric alone establishes that a method is best.
 
-### 5. Domain blanket-centering
+## 6. Item-held-out check
 
-For each item, subtract the mean embedding of its domain from the globally mean-centred embedding. The resulting domain-centred representation is used for every item pair, including pairs from different domains. This is a blanket transformation, not a pair-specific choice of correction.
+Five folds split items within each facet. For each fold, the correction is estimated from embeddings of the other 240 items and applied to the 60 held-out items. The script scores only pairs whose two items are held out in that fold.
 
-### 6. Facet blanket-centering
+For global methods, centering means and principal directions are estimated on training items. Domain and facet means for label-informed methods are also estimated from training items. The response sample and empirical target are unchanged across folds. This tests generalization to held-out items within the existing facets; it is not a respondent holdout or a test on new facets or inventories.
 
-The same operation is performed using each item's facet mean, and that representation is used for every item pair.
+## 7. Secondary analyses
 
-### 7. Nested drop-top
+- **Target sensitivity:** compare methods with raw Spearman, keyed Pearson, and keyed Spearman targets. These results are kept separate from the primary table.
+- **Pair scopes:** report metrics within the same facet, within the same domain but different facets, across domains, and by keying relation.
+- **Structural recovery:** report AUC for distinguishing same-facet and same-domain pairs. This is potentially circular for methods using those labels.
+- **Parameter sensitivity:** optional checks for 2 or 3 removed components and alternate ZCA strengths.
+- **Model sensitivity:** pass multiple saved embedding files to validation.py.
 
-The correction is selected at the scope of each item pair:
+Pair measurements share items and are dependent. The repository reports descriptive estimates and does not currently compute confidence intervals or significance tests.
 
-- Between different domains: use the content-blind drop-top similarity.
-- Within the same domain but different facets: use the similarity of domain-centred drop-top vectors.
-- Within the same facet: use the similarity of facet-centred drop-top vectors.
+## 8. Pipeline and outputs
 
-The three resulting similarity matrices are spliced according to the pair's domain and facet membership.
+Run python code/validation.py from the repository root. It creates or reuses the default embeddings, applies the response filters, computes the four content-blind and four metadata-informed conditions, and compares them with the empirical target.
 
-### 8. Nested full-rescale
+The other scripts are stages that can be run independently:
 
-Use the same pair-scope selection as condition 7, but build the three representations on the ZCA / full-rescale base rather than the drop-top base.
+1. foundations.py: item order, embeddings, and shared math.
+2. content_blind_corrections.py: methods 1–4.
+3. content_aware_corrections.py: methods 5–8.
+4. validation.py: response processing, target calculation, all comparisons, and reports.
 
-The nested methods therefore produce a similarity matrix by combining entries from different representations; they are not equivalent to applying one single corrected embedding matrix to all items and then calculating cosine similarity. The pair-scope masks are symmetric, so the assembled matrix remains symmetric, but this construction does **not** guarantee positive semidefiniteness. Comparison summaries report each matrix's minimum eigenvalue and count of materially negative eigenvalues; they do not alter or project the matrix. Before using a nested matrix with a downstream method that requires a positive-semidefinite Gram or correlation matrix, decide whether a PSD adjustment is justified for that use case.
-
-## 5. Evaluation metrics
-
-### Reverse-keyed sign-accuracy
-
-For each of the 696 predefined reverse-keyed pairs, the code checks whether the cosine similarity has a negative sign. Sign-accuracy is the proportion of pairs passing this check. A zero similarity is not counted as negative.
-
-The current comparison values are recorded in the source-code documentation and README. They should be regenerated with the scripts before publication or use as final reported results.
-
-### Similarity-structure correlation
-
-The code calculates the Pearson correlation between the off-diagonal entries of a condition's similarity matrix and those of the raw similarity matrix. This describes how much the overall pairwise similarity pattern changes relative to the raw baseline. It is a structure-retention diagnostic, not a criterion that must be maximized independently of the target pairwise sign correction.
-
-### Same-keyed artifact control
-
-`data/metadata/same_keyed_control_pairs.csv` contains 654 same-facet pairs with the same keying direction. The content-aware script reports pair-weighted reverse-keyed and same-keyed means, their gap, and each set's assumed-sign rate. It also writes a per-facet table with counts, means, gaps, and sign rates. The equal-weight mean of those facet gaps avoids reweighting facets according to their different numbers of reverse and control pairs. These are descriptive diagnostics, not uncertainty estimates or proof that the mechanical effect has been removed.
-
-For independent, equal-variance coordinates, centering a group of size $k$ gives a theoretical pairwise correlation reference of $-1/(k-1)$; for $k=10$, this is approximately $-0.111$. It is not a universal exact expectation for cosine similarities among the actual embeddings.
-
-## 6. Optional response-based validation
-
-The optional empirical mode accepts a CSV or Parquet dataset containing item response columns `i1` through `i300` in exactly the canonical row order in `data/metadata/item_metadata.csv`. It:
-
-1. Retains respondents with at least 50% non-missing item responses.
-2. Computes pairwise Pearson correlations between the 300 item-response columns.
-3. Writes a 300-by-300 empirical correlation matrix.
-4. Allows the correction scripts to evaluate the signs of reverse-keyed pairs against the empirical signs.
-
-The content-aware script also calculates the correlation between each candidate similarity matrix and the empirical response-correlation matrix. The code uses Pearson correlations for ordinal item responses and explicitly notes that polychoric correlations may be a useful later sensitivity analysis.
-
-The individual-level response data and the empirical correlation matrix are not included in this repository.
-
-## 7. Interpretation and limitations
-
-- The current results are specific to one sentence-embedding model and one 300-item personality inventory.
-- The content-aware methods use known domain and facet labels as part of the correction. They are not unsupervised or purely text-only transformations.
-- The current sign-accuracy evaluation uses a theoretical expected sign. Some reverse-keyed pairs may not be negatively correlated in actual responses because of item wording, response styles, or other substantive factors.
-- A high negative-sign recovery rate on the predefined pair set does not establish recovery of the full psychometric structure.
-- The nested conditions splice pairwise similarities from multiple representations, so positive semidefiniteness is not guaranteed. The scripts report eigenvalue diagnostics but do not project the matrix; this matters for downstream algorithms that require a valid Gram or correlation matrix.
-- The current files do not provide cross-validation across independent item pools, embedding models, or samples.
-- The optional empirical stage is therefore important before treating the correction as a validated psychometric procedure.
-
-## 8. Reproduction order
-
-From the repository directory:
-
-```bash
-pip install -r requirements.txt
-python code/foundations.py --mode embeddings
-python code/content_blind_corrections.py --plot
-python code/content_aware_corrections.py --plot
-```
-
-The foundations script generates the embeddings and raw baseline, and writes a `data/derived/embedding_manifest.json` containing the ordered item-text fingerprint, resolved model revision when available, and Python/library versions. The correction scripts validate cached item order before evaluating pairs and write their generated matrices and comparison summaries under `data/derived/`. Caches without a matching manifest are recomputed by the embedding step. See the README for optional embedding model-revision options and the separate empirical-validation command.
+The main output is data/derived/validation/primary_method_summary.csv. Other files contain target sensitivities, pair scopes, item-held-out metrics, structural checks, raw dot-product comparison, matrices, and filter audits. No respondent-level records are written.

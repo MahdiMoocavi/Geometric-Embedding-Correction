@@ -1,149 +1,121 @@
-# Geometric Correction of IPIP-NEO-300 Item Embeddings
+# Empirical validation of IPIP-NEO-300 item embeddings
 
-Can geometric corrections improve the recovery of expected negative relationships between reverse-keyed personality items in sentence-embedding space?
+**Question:** Do geometric corrections to item-text embeddings improve their ability to recover relationships observed between questionnaire items in human response data?
 
-This project encodes the 300 IPIP-NEO-300 item statements with `all-mpnet-base-v2`, computes pairwise cosine similarities, and compares global corrections with methods that use the instrument's known Big Five domain and facet labels. The goal is to test whether the geometry of item-text embeddings can better reflect theoretically expected item relationships before any psychometric network estimation.
+Every primary method is compared with the same ground truth: the Pearson correlation matrix calculated from filtered respondent answers to the 300 items. The older reverse-keying check is retained only as historical context; it is not the main result.
 
-## Research question and rationale
+## The study in one pass
 
-Sentence embeddings may capture both item-specific semantics and shared features of questionnaire wording, such as register, syntax, and topic. A shared component can inflate similarity across items, including pairs whose scoring directions are reversed.
+1. **Embed the 300 item statements.** The foundations script reads item text in the order stored in data/metadata/item_metadata.csv and creates or reuses all-mpnet-base-v2 embeddings. A manifest records model and item-text details.
+2. **Choose the response sample.** Keep respondents with complete integer answers from 1 to 5 on all 300 items. If primary-language information is present, keep English speakers. For missing or unavailable language information, use the country proxy: United States, United Kingdom, Canada, Australia, New Zealand, or Ireland. The script saves aggregate inclusion audits.
+3. **Build the ground truth once.** For each item pair, calculate Pearson correlation across the included respondents' raw answers. The appended domain and facet scores are ignored. No reverse-key signs or item weights are applied to the primary target.
+4. **Create eight comparable similarity matrices.** Use raw cosine as the baseline, then apply the seven corrections below. All eight matrices use the same item order.
+5. **Compare every matrix with the same empirical target.** The main table has one row per method and scores all unique item pairs. Separate files hold sensitivity analyses, item-held-out results, structural summaries, and optional parameter checks.
 
-The project evaluates whether correcting this geometry improves the sign of similarity for reverse-keyed items within the same facet. This is a targeted evaluation of item-pair relationships, not a complete validation of an instrument or a replacement for response-based psychometrics.
+Run the complete study from the repository root:
 
-## Current embedding-only results
+~~~bash
+python code/validation.py
+~~~
 
-The repository's current code documentation reports the following results on a systematic set of **696 within-facet reverse-keyed pairs**. Sign-accuracy is the proportion of pairs whose cosine similarity has the expected negative sign under the theoretical reverse-keying assumption.
+This single command creates embeddings if there is no valid cache, applies the response filters, builds the empirical correlations, computes all eight methods, and writes the results under data/derived/validation/. It does not save respondent-level records.
 
-| Condition | Uses domain/facet labels? | Reported sign-accuracy | Similarity-structure correlation vs. raw |
-|---|---:|---:|---:|
-| Raw embeddings | No | 0.0% | 1.00 |
-| Global mean-centering | No | 27.4% | 0.78 |
-| Drop-top / all-but-the-top | No | 26.7% | 0.68 |
-| ZCA / full-rescale | No | 31.6% | 0.73 |
-| Domain-centering (blanket) | Yes | 42.8% | 0.70 |
-| Facet-centering (blanket) | Yes | 86.5% | 0.53 |
-| Nested drop-top | Yes | 86.2% | 0.59 |
-| **Nested full-rescale** | **Yes** | **90.5%** | **0.59** |
+## The eight primary methods
 
-These are the results recorded in the project's source-code documentation; they have not been independently re-run as part of this repository review. The strongest reported sign-recovery result is the nested full-rescale condition. It should not be described as universally best on every metric: for example, domain-centering has a higher reported correlation with the raw similarity structure (0.70), but lower sign-accuracy (42.8%).
+| ID | Method | What happens to the embeddings | Uses domain/facet labels? |
+|---|---|---|---:|
+| 1 | Raw cosine | Use the original item vectors. | No |
+| 2 | Mean-centered | Subtract the mean vector across all items. | No |
+| 3 | Drop-top PC | Mean-center, remove the leading principal component, then calculate cosine. | No |
+| 4 | ZCA, alpha 0.5 | Mean-center and softly rescale PCA directions by variance, then calculate cosine. | No |
+| 5 | Domain-centered | Subtract each item's domain mean, then calculate cosine. | Yes |
+| 6 | Facet-centered | Subtract each item's facet mean, then calculate cosine. | Yes |
+| 7 | Nested drop-top | Between domains, use drop-top; within a domain, use domain-centered vectors; within a facet, use facet-centered vectors. | Yes |
+| 8 | Nested ZCA | Use the same scope rule as method 7, with ZCA as the global base. | Yes |
 
-**Critical qualification:** the results in this table remain the earlier embedding-only comparison against a theoretical expectation. They have not been replaced by response-based results. Run the empirical validation workflow below before making claims about how well the methods recover observed item-response relationships.
+Methods 1–4 use only embedding geometry. Methods 5–8 also use the known item labels. They are metadata-informed alternatives, not text-only corrections. Their main score is still compared with observed response correlations, not with a rule that every reverse-keyed pair must be negative.
 
-## Why there are two method families
+Raw dot product is also reported in similarity_rule_sensitivity.csv as a separate baseline check; it is not an eighth correction. Dot product depends on vector length, while cosine removes vector length. In the earlier run, the embeddings were unit length, so these two raw baselines were effectively identical.
 
-The four content-blind conditions use only the embedding geometry. The four content-aware conditions additionally use the item's known domain or facet. These are different method classes and should be compared as such.
+## How to read the scores
 
-| Condition | Method family | Operation |
-|---|---|---|
-| 1. Raw | Baseline | Uncorrected sentence embeddings |
-| 2. Centered | Content-blind | Subtract the global item-embedding mean |
-| 3. Drop-top | Content-blind | Mean-center, then remove the leading principal-component direction(s) |
-| 4. ZCA / full-rescale | Content-blind | Mean-center, then regularized variance rescaling in the PCA basis |
-| 5. Domain blanket | Content-aware | Center each item on its Big Five domain mean |
-| 6. Facet blanket | Content-aware | Center each item on its facet mean |
-| 7. Nested drop-top | Content-aware | Select the global, domain-centred, or facet-centred similarity according to each pair's scope, using drop-top as the base |
-| 8. Nested full-rescale | Content-aware | The same scope-matched procedure, using ZCA / full-rescale as the base |
+For every method, the script compares its upper-triangle similarities with the corresponding entries in the empirical Pearson matrix:
 
-The exact operations and evaluation logic are specified in [geometric-correction-methodology.md](geometric-correction-methodology.md).
+- **Pair Pearson r:** whether higher similarities tend to go with higher empirical correlations.
+- **Pair Spearman rho:** whether the methods rank item pairs in the same order as the empirical correlations.
+- **MAE and RMSE:** the average size of the difference between a similarity and the empirical correlation.
+- **Sign accuracy:** whether positive and negative signs agree, among pairs with absolute empirical correlation above the chosen threshold. The default is |r| > 0.10.
+- **Balanced sign accuracy:** the average of positive-sign recall and negative-sign recall. It shows when ordinary accuracy is inflated by having more pairs of one sign.
+- **Sign coverage:** the fraction of all pairs strong enough to be included in thresholded sign accuracy.
 
-## Evaluation and artifact control
+The primary table is primary_method_summary.csv. It contains only the raw-Pearson target and the eight primary methods. This keeps the main answer easy to find. Other targets and checks are in separately named files.
 
-- `data/metadata/reverse_keyed_pairs.csv` contains 696 systematically enumerated within-facet pairs: each plus-keyed item is paired with each minus-keyed item in the same facet.
-- `data/metadata/same_keyed_control_pairs.csv` contains 654 same-facet pairs with the same keying direction. This is included because group-centering can mechanically shift within-group similarities, independent of semantic information.
-- For each condition, the content-aware script reports pair-weighted reverse-keyed and same-keyed means, their gap, and both assumed-sign rates. It also writes `data/derived/comparison_summary_artifact_control_by_facet.csv`, with per-facet means, gaps, and sign rates. The equal-weight mean of facet gaps prevents uneven pair counts from giving some facets more influence, but remains a descriptive control rather than an inferential adjustment.
+## First descriptive results
 
-The current implementation reports a group-size reference value of `-1/(k-1)` for a group of size `k` (for ten items, approximately -0.111). Treat this as a theoretical centering reference under the assumptions described in the code, not as a universal expected cosine similarity for arbitrary embedding data.
+A completed run of the refactored pipeline used the prepared response file, all-mpnet-base-v2, and the same primary target and eight matrix definitions. The file had no primary-language field, so the country proxy was used for all inclusion decisions: 125,463 of 145,388 complete-response rows were retained and 19,925 excluded. The run compared 44,850 unique item pairs. These are descriptive estimates for one sample and one model. [See the GitHub Actions run and its downloadable outputs](https://github.com/MahdiMoocavi/Geometric-Embedding-Correction/actions/runs/46509366871).
 
-## Repository contents
+| Method | Pair Pearson r | Pair Spearman rho | MAE | Sign accuracy (|r| > .10) | Balanced sign accuracy |
+|---|---:|---:|---:|---:|---:|
+| Raw cosine | 0.1686 | 0.1127 | 0.2265 | 62.8% | 50.0% |
+| Mean-centered | **0.2233** | **0.1631** | 0.1448 | 56.5% | **56.4%** |
+| Drop-top PC | 0.1874 | 0.1215 | 0.1441 | 54.2% | 54.1% |
+| ZCA, alpha 0.5 | 0.2100 | 0.1339 | **0.1270** | 54.4% | 55.2% |
+| Domain-centered | 0.0530 | -0.0080 | 0.1547 | 48.0% | 48.4% |
+| Facet-centered | -0.0252 | -0.0275 | 0.1564 | 48.1% | 48.6% |
+| Nested drop-top | -0.0355 | -0.0460 | 0.1595 | 45.6% | 47.2% |
+| Nested ZCA | -0.0747 | -0.0704 | 0.1388 | 44.7% | 47.6% |
 
-| Location | Contents |
+The sign threshold covered 48.4% of pairs. Raw cosine's 62.8% ordinary sign accuracy fell to 50.0% when positive and negative signs were balanced. Mean-centering had the best pair association and ranking; ZCA had the lowest magnitude error. No method led on every measure, and the metadata-informed methods did not improve the all-pair comparison in this run.
+
+The current item-held-out output fits each correction using only the training items, then scores pairs whose two items are held out. It is different from the earlier affine-calibration check; use item_disjoint_validation.csv from the linked run for the current held-out results, not the old calibration numbers.
+
+## Scoring and response processing
+
+The primary target uses raw item answers from 1 to 5. Each item's Pearson correlation is calculated across respondents; there is no separate multiplier, sign weight, or item weighting. A minus-keyed item is changed to 6 - response only when building the separate keyed sensitivity target. That recode flips its response direction while retaining the 1-to-5 range.
+
+The validation script does not use the dataset's appended domain or facet total scores. It reads only i1 through i300, in numeric order. The first response column must match the first item in item_metadata.csv, and so on through i300; do not sort the item statements alphabetically.
+
+For the English-sample filter, a known primary-language value takes priority: nonblank values must identify English. If that information is blank or unavailable, the script uses the six-country proxy above. A generic language field is not treated as primary language unless selected explicitly. This country rule is an imperfect proxy and is recorded in the filter audit.
+
+## Secondary analyses
+
+These checks answer related questions but do not replace the primary table:
+
+- target_sensitivity_summary.csv compares the same methods with raw Spearman, keyed Pearson, and keyed Spearman targets.
+- similarity_rule_sensitivity.csv reports raw dot product against the primary target.
+- method_metrics_by_scope.csv reports the primary-target metrics separately for same-facet, same-domain, different-domain, opposite-keyed, and same-keyed pairs.
+- item_disjoint_validation.csv uses five folds of items. In each fold, the transformation is fitted on the other items; only pairs whose two items are held out are scored. Respondents are the same in every fold, so this checks generalization across items, not across people or inventories.
+- structural_recovery.csv measures how well similarities distinguish same-facet or same-domain pairs. Because methods 5–8 use those labels, their structural AUC is label-informed and descriptive, not independent validation.
+- parameter_sensitivity.csv is written only when --parameter-sensitivity is requested. It checks other principal-component counts and ZCA strengths.
+- Multiple embedding files can be compared with repeated --embedding NAME=PATH options.
+
+Pair entries share items, so they are dependent. The current outputs are point estimates and do not report confidence intervals or significance tests. The project currently covers one inventory and one response sample; it does not establish generalization to other inventories, languages, or populations.
+
+## Repository layout and commands
+
+| Path | Purpose |
 |---|---|
-| `code/` | Embedding, correction, and empirical validation scripts. |
-| `data/metadata/` | Item metadata, reverse-keyed evaluation pairs, and same-keyed control pairs. |
-| `data/raw/` | The IPIP-300 response dataset and its source card. |
-| `data/derived/` | Local embeddings, similarity matrices, empirical correlations, manifests, plots, and comparison tables. Generated files are ignored by Git. |
-| `requirements.txt` | Python dependencies. |
-| `geometric-correction-methodology.md` | Method definitions, evaluation logic, and limitations. |
+| code/foundations.py | Item order, embedding cache, shared math. |
+| code/content_blind_corrections.py | Methods 1–4, using embedding geometry. |
+| code/content_aware_corrections.py | Methods 5–8, using domain/facet labels. |
+| code/validation.py | Sample filter, empirical target, all metrics and reports. |
+| data/metadata/ | Item text, domain, facet, and keying labels. Legacy pair lists are not used by the primary pipeline. |
+| data/raw/ | Response input and its source card; large or restricted files may remain local. |
+| data/derived/ | Generated embeddings, correlations, matrices, audits, and reports. |
+| geometric-correction-methodology.md | Compact method and evaluation specification. |
 
-## Setup
+You can run each construction stage on its own:
 
-Python 3.10 or later is recommended.
+~~~bash
+python code/foundations.py
+python code/content_blind_corrections.py
+python code/content_aware_corrections.py
+~~~
 
-```bash
+The complete empirical comparison is run by python code/validation.py. Parquet input requires pyarrow; creating embeddings requires Sentence Transformers and access to the model download. Install the project dependencies with:
+
+~~~bash
 pip install -r requirements.txt
-```
+~~~
 
-The first embedding run downloads the `all-mpnet-base-v2` model through Sentence Transformers and therefore requires network access. The model produces 768-dimensional sentence embeddings.
-
-## Run the pipeline
-
-Run these commands from the repository directory:
-
-```bash
-# Step 1: generate and cache raw embeddings and the raw similarity matrix
-python code/foundations.py --mode embeddings
-
-# Step 2: evaluate the four content-blind conditions
-python code/content_blind_corrections.py --plot
-
-# Step 3: evaluate all eight conditions and the same-keyed artifact control
-python code/content_aware_corrections.py --plot
-
-# Step 4: compare embedding similarities with empirical item relationships
-python code/validation.py
-```
-
-The foundations script creates its raw similarity heatmap by default. Use `--skip-plot` to suppress it. The two correction scripts accept `--plot` to save their comparison plots. Plots are written under `data/derived/`.
-
-Generated files are written under `data/derived/`, separate from code and input data. Step 1 also writes `data/derived/embedding_manifest.json` with the ordered item-text fingerprint, resolved model revision when available, and Python/library versions. Cached embeddings are reused only when the manifest, item order, embedding shape, and raw similarity matrix agree; older caches without a manifest are recomputed. Use `--model-revision <commit-sha>` to request a specific model snapshot, or `--force` to recompute.
-
-## Empirical validation
-
-Run the full response-based comparison from the repository root:
-
-```bash
-python code/validation.py
-```
-
-By default, the script reads `data/raw/IPIP300-SCORES.parquet` and `data/derived/embeddings.csv`, and writes aggregate outputs under `data/derived/validation/`. Parquet input requires `pyarrow`. The script checks the 300 response columns and keeps only complete rows with integer item responses from 1 through 5.
-
-The current dataset has no primary-language field. The script uses a primary/first/native-language field when one is present or explicitly supplied with `--language-column`; rows with a missing language value fall back to the country rule. When language information is unavailable, it uses the documented six-country allowlist in the script and writes aggregate counts for every observed country value. This country rule is a proxy for primary language, not a direct measure.
-
-The primary empirical target is the Pearson correlation matrix of the raw `i1`–`i300` responses. The script also creates Spearman and reverse-keyed sensitivity matrices; keyed items use `6 - response`. It ignores the dataset's appended domain and facet score columns because the upstream preparation notebook appears to pass every item as non-reversed when those columns are calculated.
-
-Outputs include sign accuracy at several empirical-correlation thresholds, magnitude errors, pairwise Pearson and Spearman association, ranking, structural recovery summaries, and five-fold item-disjoint calibration. Structural methods that use domain/facet labels are marked in the output. Calibration folds hold out whole items: both endpoints of each test pair are excluded from coefficient fitting, and cross-fold pairs are omitted. The correction methods are still computed using all item embeddings, so this evaluates held-out-item pair prediction rather than a transform trained on a separate item pool. The affine calibration is a supervised prediction baseline, not a learned embedding transform.
-
-Pass multiple precomputed embedding files to compare models:
-
-```bash
-python code/validation.py --embedding mpnet=data/derived/embeddings.csv --embedding other=data/derived/embeddings_other.csv
-```
-
-If an explicitly documented primary-language field exists, select it with `--language-column field_name`. Use `--no-parameter-sensitivity` only when a faster run is needed; the default run includes ABTT component-count and ZCA alpha sensitivity conditions.
-
-**Item order is essential.** Response column `i1` must correspond to the first item row in `data/metadata/item_metadata.csv`, through `i300` for the last row. Do not alphabetically sort the item columns. The dataset card and source links are preserved in `data/raw/README.md`.
-
-## Scope and limitations
-
-- One sentence-transformer model (`all-mpnet-base-v2`) and one 300-item personality inventory are currently evaluated.
-- The correction scripts retain targeted reverse-keyed-pair summaries; use `validation.py` for the full empirical item-pair comparison.
-- The content-aware methods depend on known Big Five domain and facet labels; they are not purely text-only corrections.
-- The nested conditions splice pairwise similarities from multiple representations, so positive semidefiniteness is not guaranteed. Comparison summaries now report each matrix's minimum eigenvalue and count of materially negative eigenvalues; they do not alter the matrix. Check compatibility before using a nested matrix with a method that requires a valid Gram or correlation matrix.
-- The reported results do not yet establish generalisation to other instruments, item pools, languages, or embedding models.
-- The validation script reports Pearson as the primary five-point response target and Spearman as an ordinal sensitivity analysis. Polychoric correlation remains a possible later sensitivity analysis.
-- The default validation run includes correction-parameter sensitivity and can compare multiple embedding models when their embedding files are supplied. Independent validation on additional item pools remains necessary before making broad claims about psychometric validity.
-
-## Status
-
-- [x] 300-item IPIP-NEO-300 embedding pipeline
-- [x] Four content-blind correction conditions
-- [x] Four content-aware correction conditions
-- [x] Systematic 696-pair reverse-keyed evaluation set
-- [x] 654-pair same-keyed artifact-control set
-- [x] Eight-condition embedding-only comparison
-- [x] Empirical validation script for sign, magnitude, ranking, and structural recovery
-- [x] English-language/country inclusion audit and correction-parameter sensitivity runner
-- [ ] Run the response-based validation on the current dataset and embeddings
-- [ ] Run the analysis across multiple embedding models
-- [ ] Independent validation on additional item pools
-- [ ] Full research report
+By default, response data are read from data/raw/IPIP300-SCORES.parquet. Use --input to select another CSV or Parquet file, --language-column to name a verified primary-language field, and repeat --embedding NAME=PATH to compare saved embedding files. All generated results stay in data/derived/.
